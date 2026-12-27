@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+
+# Personal measurements stay local. Only synthetic examples belong in Git.
+/simulation/config/*
+!/simulation/config/examples/

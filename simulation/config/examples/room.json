@@ -1,0 +1,41 @@
+{
+  "units": "inches",
+  "coordinates": {
+    "origin": "Floor at the intersection of the desk wall and right wall",
+    "x": "Leftward from the right wall on the floor plan",
+    "y": "From the desk wall toward the bed",
+    "z": "Upward from the floor"
+  },
+  "room": {
+    "width": 168,
+    "depth": 144,
+    "approximate_ceiling_height": 108,
+    "width_at_entrance": 168,
+    "recess_start_y": null,
+    "angled_corner_endpoints": null
+  },
+  "furniture": {
+    "desk":       {"id": 1, "width": 60, "depth": 30, "height": 29},
+    "dresser":    {"id": 2, "width": 40, "depth": 18, "height": 32},
+    "bed":        {"id": 3, "width": 80, "depth": 54, "height": 22},
+    "nightstand": {"id": 4, "width": 20, "depth": 16, "height": 24},
+    "desk_chair": {"id": 5, "width": 22, "depth": 24, "height": 40}
+  },
+  "layout": {
+    "desk_wall_from_left": ["desk", "dresser"],
+    "bed_wall_from_left": ["bed"],
+    "nightstand_against": "bed",
+    "desk_touches_dresser": true,
+    "estimated_desk_dresser_gap": 0,
+    "gap_basis": "Adjacent furniture in a synthetic rectangular room."
+  },
+  "lamps": {
+    "dresser": {"position": [20, 9, 50]},
+    "bedside": {"position": [10, 82, 38]},
+    "standing": {"position": [150, 110, 60], "alternative_target_height": 36}
+  },
+  "lighting": {
+    "night_all_lamps_off": "Unknown",
+    "hardware_test": "Check gesture detection under the dimmest expected lighting."
+  }
+}
