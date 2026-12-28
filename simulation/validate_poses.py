@@ -17,6 +17,7 @@ from anatomy import DEFAULT_LIMITS
 from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
 from pointing import SIDES, UnreachableTarget, point_at
 from poses import PoseGenerator, SCENARIOS
+from skeleton import Arm
 from triangulation import triangulate_landmarks
 from visibility import LANDMARKS, VISIBLE, StereoVisibility, assess_visibility
 from zones import load_environment
@@ -34,6 +35,8 @@ class Trial:
     reason: str = ""
     error_in: float | None = None
     elbow_deg: float | None = None
+    # Retain the simulated arm for scoring after the two images are solved.
+    arm: Arm | None = None
 
     @property
     def reachable(self):
@@ -127,6 +130,7 @@ def evaluate(room, pair, pose, seed, lamp, side, limits):
         report,
         error_in=error,
         elbow_deg=gesture.angles.elbow_deg,
+        arm=gesture.arm,
     )
 
 
