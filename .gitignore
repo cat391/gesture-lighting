@@ -7,3 +7,6 @@ __pycache__/
 # Personal measurements stay local. Only synthetic examples belong in Git.
 /simulation/config/*
 !/simulation/config/examples/
+
+# Keep simulation notes local.
+/simulation/README.md
