@@ -10,7 +10,7 @@ python3.11 -m venv .venv
 .venv/bin/python -m pytest -q simulation/tests
 ```
 
-A fresh checkout runs three checks against the synthetic files in
+A fresh checkout runs the tests against the synthetic files in
 `simulation/config/examples/`. To use your own measurements, copy both files
 once and edit the copies. The commands below preserve existing local files.
 
@@ -33,6 +33,29 @@ local file exists, the tests require both and check each pair separately.
   forearm and wrist-to-index-tip lengths to calculate reach.
 - Use null for unknown or inapplicable optional measurements. Zero represents
   a measured value, such as the gap between two touching pieces of furniture.
+
+## Check the upper-body measurements
+
+```sh
+.venv/bin/python simulation/skeleton.py
+.venv/bin/python simulation/skeleton.py --example
+```
+
+The first command uses your local `body.json` when available. The second
+always uses the example. Both print straight-arm reach, fingertip span and
+the location of each joint along the shoulder line. You can check the span
+by stretching both arms out to the sides and measuring between index tips.
+
+`Skeleton.reference(body)` centers the model between the shoulders, facing
+the desk wall (negative Y). Your left arm extends toward positive X. Both
+arms use the same segment lengths and can bend independently. The straight
+arms give us a reference for checking measurements before posing the body.
+
+`skeleton.arm_points` returns a fresh array of shape `(2, 4, 3)`. The first
+axis selects the person's left or right arm, in that order. The next selects
+the shoulder, elbow, wrist or index fingertip. Each point holds XYZ in inches
+relative to the shoulder midpoint. Place the reference in the room before
+projecting the points into either camera.
 
 ## Inspect the room geometry
 
@@ -207,9 +230,11 @@ time around the selected mount's defaults. They do not combine settings.
 Each percentage counts grid points inside both image rectangles at the
 specified shoulder height. The default grid uses half-inch cells. Desk
 samples fill the chair footprint. The two bed samples use the half of the
-mattress nearest the headboard. Lying shoulder height defaults to 7 inches
-above the mattress until measured. Upright height assumes 25 inches above
-the mattress. Open floor excludes furniture and the entrance recess.
+mattress nearest the headboard. In `body.json`, `lying_shoulder_height` and
+`upright_bed_shoulder_height` are optional heights above the floor. For
+each missing or null value, the analysis estimates the shoulder height
+using 7 inches above the mattress when lying down and 25 inches when upright.
+Open floor excludes furniture and the entrance recess.
 The entrance sample covers only the recess beyond the main room width.
 The whole-room column includes all floor space at seated shoulder height.
 

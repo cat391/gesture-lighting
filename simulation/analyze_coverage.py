@@ -12,6 +12,7 @@ import numpy as np
 
 from placement import WALLS, load_camera_settings, place_cameras
 from room import CONFIG, build_room, load_config
+from skeleton import BodyMeasurements
 
 
 @dataclass
@@ -56,10 +57,16 @@ def sample_zones(room, body, experiment):
     head_half = footprint(bed) & (points[:, 0] < bed.origin[0] + bed.size[0] / 2)
     chair = footprint(room.furniture["desk_chair"])
 
-    lying = body["lying_shoulder_height"]
+    # Keep the original measurements intact. Only the coverage experiment
+    # substitutes mattress-relative estimates for missing bed heights.
+    measurements = BodyMeasurements.from_config(body)
+    lying = measurements.lying_shoulder_height
     if lying is None:
         lying = bed.upper[2] + experiment["lying_shoulder_above_bed_in"]
-    upright = bed.upper[2] + experiment["upright_shoulder_above_bed_in"]
+
+    upright = measurements.upright_bed_shoulder_height
+    if upright is None:
+        upright = bed.upper[2] + experiment["upright_shoulder_above_bed_in"]
 
     def zone(name, height, mask):
         """Lift selected floor cells to the shoulder height for this pose."""
@@ -68,8 +75,8 @@ def sample_zones(room, body, experiment):
         positions = np.column_stack([points[mask], np.full(mask.sum(), height)])
         return Zone(name, float(height), positions)
 
-    standing = body["standing_shoulder_height"]
-    seated = body["seated_shoulder_height"]
+    standing = measurements.standing_shoulder_height
+    seated = measurements.seated_shoulder_height
     return [
         zone("Desk chair", seated, chair),
         zone("Lying down", lying, head_half),
