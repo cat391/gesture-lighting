@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from kinematics import RESTING_ARM
-from pointing import point_at
+from pointing import ideal_point_at, point_at
 from poses import Pose, PoseGenerator, SCENARIOS
 from room import CONFIG, build_room
 from skeleton import BodyMeasurements
@@ -47,7 +47,7 @@ def test_lamp_alignment_across_scenarios(measurements, side):
         for pose in generator.generate(scenario, count=3, seed=17):
             resting = pose.skeleton()
             for target in room.lamps.values():
-                gesture = point_at(pose, target, side)
+                gesture = ideal_point_at(pose, target, side)
                 arm = gesture.arm
                 if side == "left":
                     assert gesture.skeleton.right == resting.right
@@ -83,7 +83,7 @@ def test_lamp_alignment_across_scenarios(measurements, side):
 def test_vertical_reach(standing, sign):
     """A directly overhead or downward target needs no horizontal swing."""
     target = np.add(standing.skeleton().right.shoulder, [0, 0, sign * 40])
-    gesture = point_at(standing, target, "right")
+    gesture = ideal_point_at(standing, target, "right")
     assert gesture.angles.outward_deg == 0
     assert gesture.angles.elevation_deg == pytest.approx(sign * 90)
     np.testing.assert_allclose(gesture.direction, [0, 0, sign], atol=1e-10)
@@ -94,8 +94,8 @@ def test_reclined_pose_uses_chest_direction(standing):
     """When lying face up, a target below the shoulder plane is behind the torso."""
     pose = Pose("lying", standing.body, (15, 90, 32), 90, -90, RESTING_ARM)
     shoulder = pose.skeleton().left.shoulder
-    above = point_at(pose, np.add(shoulder, [0, 0, 50]), "left")
-    below = point_at(pose, np.add(shoulder, [40, 0, -10]), "left")
+    above = ideal_point_at(pose, np.add(shoulder, [0, 0, 50]), "left")
+    below = ideal_point_at(pose, np.add(shoulder, [40, 0, -10]), "left")
 
     assert above.angles.elevation_deg == pytest.approx(0)
     assert above.angles.outward_deg == pytest.approx(0)
@@ -108,8 +108,8 @@ def test_near_target_keeps_full_reach(standing):
     shoulder = standing.skeleton().right.shoulder
     reach = standing.body.fingertip_reach
     tip = np.add(shoulder, [0, -reach, 0])
-    near = point_at(standing, tip + [0, 5, 0], "right")
-    exact = point_at(standing, tip, "right")
+    near = ideal_point_at(standing, tip + [0, 5, 0], "right")
+    exact = ideal_point_at(standing, tip, "right")
 
     np.testing.assert_allclose(near.arm.index_tip, tip)
     assert near.beyond_tip_in == pytest.approx(-5)

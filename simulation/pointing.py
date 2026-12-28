@@ -1,12 +1,13 @@
-"""Aim one straight arm at a known target while keeping the sampled pose fixed."""
+"""Aim a straight arm using a bounded body turn and a shoulder-relative reach."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import atan2, degrees, hypot
 
 import numpy as np
 
-from kinematics import ArmAngles, torso_axes
+from anatomy import DEFAULT_LIMITS, obstruction, turn_candidates
+from kinematics import ArmAngles
 from poses import Pose, PoseGenerator, SCENARIOS
 from skeleton import Arm, Point, Skeleton
 from zones import load_environment
@@ -23,6 +24,8 @@ class PointingGesture:
     target: Point
     angles: ArmAngles
     skeleton: Skeleton
+    pose: Pose
+    pivot_deg: float = 0
 
     @property
     def arm(self) -> Arm:
@@ -51,8 +54,12 @@ class PointingGesture:
         return tuple(issues)
 
 
-def point_at(pose: Pose, target: Point, side: str) -> PointingGesture:
-    """Solve the shoulder angles for an extended arm and aligned index finger."""
+class UnreachableTarget(ValueError):
+    """No permitted turn gives a clear, straight reach from this sample."""
+
+
+def _validate_target(target, side):
+    """Validate before trying alternate turns so bad inputs are never hidden."""
     if side not in SIDES:
         raise ValueError("Choose the left or right arm")
 
@@ -60,19 +67,25 @@ def point_at(pose: Pose, target: Point, side: str) -> PointingGesture:
     if target.shape != (3,) or not np.isfinite(target).all():
         raise ValueError("The target needs three finite coordinates")
 
+    return target
+
+
+def _aim(pose, target, side):
+    """Resolve the lamp relative to the shoulder after this particular turn."""
     # The same lamp gives a different direction from each shoulder. Using
     # the torso midpoint would make both hands miss by a shoulder offset.
-    resting = pose.skeleton()
-    shoulder = resting.left.shoulder if side == "left" else resting.right.shoulder
+    forward, left, up = pose.axes
+    lateral = left if side == "left" else -left
+    shoulder = pose.shoulder_center + lateral * (pose.body.shoulder_width / 2)
     offset = target - shoulder
-    if np.linalg.norm(offset) < 1e-9:
+    distance = float(np.linalg.norm(offset))
+    if distance < 1e-9:
         raise ValueError("The target and pointing shoulder coincide")
 
     # Express the room displacement in the person's frame. When lying on
     # your back, for example, forward points toward the ceiling.
-    forward, left, up = torso_axes(pose.yaw_deg, pose.lean_deg)
     ahead = offset @ forward
-    outward = offset @ left if side == "left" else -(offset @ left)
+    outward = offset @ lateral
     height = offset @ up
 
     # A vertical reach has no unique horizontal angle. Use zero so tiny
@@ -83,12 +96,72 @@ def point_at(pose: Pose, target: Point, side: str) -> PointingGesture:
         elevation_deg=degrees(atan2(height, horizontal)),
     )
 
-    # Forward kinematics keeps all three measured lengths intact, even
-    # when the target is closer to the shoulder than the fingertip.
+    return angles, distance
+
+
+def _gesture(pose, target, side, angles, pivot=0):
+    """Rebuild both arms together so the resting shoulder follows the turn."""
     skeleton = (
         pose.skeleton(left=angles) if side == "left" else pose.skeleton(right=angles)
     )
-    return PointingGesture(side, tuple(target.tolist()), angles, skeleton)
+    return PointingGesture(side, tuple(target.tolist()), angles, skeleton, pose, pivot)
+
+
+def ideal_point_at(pose: Pose, target: Point, side: str) -> PointingGesture:
+    """Unrestricted mathematical reference for geometry tests only."""
+    target = _validate_target(target, side)
+    angles, _ = _aim(pose, target, side)
+    return _gesture(pose, target, side, angles)
+
+
+def point_at(
+    pose: Pose, target: Point, side: str, *, room=None, limits=DEFAULT_LIMITS
+) -> PointingGesture:
+    """Try plausible orientations without moving the sampled shoulder midpoint."""
+    target = _validate_target(target, side)
+    # A target at the initial shoulder has no direction. Reuse this solution
+    # for the common case where the person can point without turning.
+    initial = _aim(pose, target, side)
+    reason = "Outside shoulder range"
+
+    for candidate in turn_candidates(pose, target, limits):
+        try:
+            angles, distance = (
+                initial if candidate == pose else _aim(candidate, target, side)
+            )
+        except ValueError:
+            # A different turn can move the shoulder onto a very close target.
+            continue
+
+        if not -limits.cross_body <= angles.outward_deg <= limits.outward:
+            continue
+        if abs(angles.elevation_deg) > limits.elevation:
+            continue
+        if distance < pose.body.fingertip_reach - 1e-9:
+            reason = "Too close for a straight arm"
+            continue
+
+        pivot = candidate.yaw_deg - pose.yaw_deg
+        gesture = _gesture(candidate, target, side, angles, pivot)
+        blocked = obstruction(candidate, gesture.arm, room)
+        if blocked:
+            reason = blocked
+            continue
+
+        if room is not None:
+            # The unselected arm also moves when the shoulders rotate.
+            other = gesture.skeleton.right if side == "left" else gesture.skeleton.left
+            if not all(room.contains(point) for point in other.points):
+                reason = "Resting arm outside room"
+                continue
+            if pose.scenario in ("lying", "upright"):
+                bed = room.furniture["bed"]
+                if np.any(other.points[:, 2] < bed.upper[2]):
+                    reason = "Resting arm below mattress"
+                    continue
+        return gesture
+
+    raise UnreachableTarget(reason)
 
 
 def main():
@@ -100,11 +173,22 @@ def main():
     parser.add_argument("--scenario", choices=SCENARIOS, help="Limit to one posture")
     parser.add_argument("--lamp", help="Lamp name from room.json")
     parser.add_argument("--arm", choices=SIDES, help="Limit to one pointing arm")
+    parser.add_argument(
+        "--chair-swivel",
+        type=float,
+        default=DEFAULT_LIMITS.chair_swivel,
+        help="Maximum chair turn in either direction, 0 for a fixed seat",
+    )
     parser.add_argument("--seed", type=int, default=0, help="Same seed as poses.py")
     parser.add_argument(
         "--landmarks", action="store_true", help="Print the four arm points in inches"
     )
     args = parser.parse_args()
+
+    try:
+        limits = replace(DEFAULT_LIMITS, chair_swivel=args.chair_swivel)
+    except ValueError as error:
+        parser.error(str(error))
 
     room, body, experiment = load_environment(args.example)
     generator = PoseGenerator(room, body, experiment)
@@ -117,7 +201,9 @@ def main():
     lamps = [args.lamp] if args.lamp else room.lamps
     sides = [args.arm] if args.arm else SIDES
 
-    print("Scenario   Lamp       Arm     Outward°   Elevation°   Beyond tip (in)")
+    print(
+        "Scenario   Lamp       Arm     Outward°   Elevation°   Beyond tip (in)    Pivot°   Twist°"
+    )
     for scenario in scenarios:
         try:
             pose = generator.generate(scenario, seed=args.seed)[0]
@@ -129,12 +215,18 @@ def main():
 
         for lamp in lamps:
             for side in sides:
-                gesture = point_at(pose, room.lamps[lamp], side)
+                try:
+                    gesture = point_at(
+                        pose, room.lamps[lamp], side, room=room, limits=limits
+                    )
+                except UnreachableTarget as error:
+                    print(f"{scenario:<10} {lamp:<10} {side:<6} Unreachable   {error}")
+                    continue
                 angles = gesture.angles
                 print(
                     f"{scenario:<10} {lamp:<10} {side:<6}"
                     f"{angles.outward_deg:9.1f} {angles.elevation_deg:12.1f}"
-                    f"{gesture.beyond_tip_in:17.1f}  {', '.join(gesture.warnings)}".rstrip()
+                    f"{gesture.beyond_tip_in:17.1f} {gesture.pivot_deg:9.1f} {gesture.pose.twist_deg:8.1f}"
                 )
                 if args.landmarks:
                     print("    Shoulder, elbow, wrist, index tip in room XYZ")

@@ -27,10 +27,15 @@ class BodyMeasurements:
     wrist_to_index_tip: float
     lying_shoulder_height: float | None = None
     upright_bed_shoulder_height: float | None = None
+    mid_torso_circumference: float | None = None
 
     def __post_init__(self):
-        """Keep missing bed measurements distinct from a shoulder at floor level."""
-        optional = {"lying_shoulder_height", "upright_bed_shoulder_height"}
+        """Allow unknown optional dimensions while rejecting nonpositive lengths."""
+        optional = {
+            "lying_shoulder_height",
+            "upright_bed_shoulder_height",
+            "mid_torso_circumference",
+        }
 
         for field in fields(self):
             value = getattr(self, field.name)

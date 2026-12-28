@@ -66,9 +66,9 @@ def _build_arm(body, shoulder, forward, outward, up, angles):
     return Arm(tuple(shoulder), tuple(elbow), tuple(wrist), tuple(index_tip))
 
 
-def torso_axes(yaw_deg, lean_deg, tilt_deg=0):
+def torso_axes(yaw_deg, lean_deg, tilt_deg=0, twist_deg=0):
     """Return forward, left and up in room XYZ for both posing and aiming."""
-    if not all(isfinite(angle) for angle in (yaw_deg, lean_deg, tilt_deg)):
+    if not all(isfinite(angle) for angle in (yaw_deg, lean_deg, tilt_deg, twist_deg)):
         raise ValueError("Torso angles must be finite")
 
     # These directions belong to the person. In the bedroom, X increases
@@ -81,6 +81,9 @@ def torso_axes(yaw_deg, lean_deg, tilt_deg=0):
     up, forward = _rotate_pair(up, forward, lean_deg)
     up, toward_left = _rotate_pair(up, toward_left, tilt_deg)
 
+    # Twist around the spine after reclining. In bed this rolls the chest
+    # toward one side without swinging the head across the mattress.
+    forward, toward_left = _rotate_pair(forward, toward_left, twist_deg)
     return forward, toward_left, up
 
 
@@ -91,6 +94,7 @@ def forward_kinematics(
     yaw_deg: float = 0,
     lean_deg: float = 0,
     tilt_deg: float = 0,
+    twist_deg: float = 0,
     left: ArmAngles = RESTING_ARM,
     right: ArmAngles = RESTING_ARM,
 ) -> Skeleton:
@@ -104,7 +108,7 @@ def forward_kinematics(
     if center.shape != (3,) or not np.isfinite(center).all():
         raise ValueError("Shoulder center needs three finite coordinates")
 
-    forward, toward_left, up = torso_axes(yaw_deg, lean_deg, tilt_deg)
+    forward, toward_left, up = torso_axes(yaw_deg, lean_deg, tilt_deg, twist_deg)
 
     # Half the shoulder spacing on each side keeps the torso centered.
     # Mirroring the outward axis gives both arms the same angle controls.

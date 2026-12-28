@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from kinematics import ArmAngles, RESTING_ARM, forward_kinematics
+from kinematics import ArmAngles, RESTING_ARM, forward_kinematics, torso_axes
 from skeleton import BodyMeasurements, Point, Skeleton
 from zones import load_environment, sample_zones
 
@@ -30,6 +30,12 @@ class Pose:
     yaw_deg: float
     lean_deg: float
     resting_arm: ArmAngles
+    twist_deg: float = 0
+
+    @property
+    def axes(self):
+        """Use the same chest orientation when aiming, drawing and checking reach."""
+        return torso_axes(self.yaw_deg, self.lean_deg, twist_deg=self.twist_deg)
 
     def skeleton(self, *, left=None, right=None) -> Skeleton:
         """Override either resting arm without changing the original pose."""
@@ -38,6 +44,7 @@ class Pose:
             self.shoulder_center,
             yaw_deg=self.yaw_deg,
             lean_deg=self.lean_deg,
+            twist_deg=self.twist_deg,
             left=self.resting_arm if left is None else left,
             right=self.resting_arm if right is None else right,
         )
