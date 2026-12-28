@@ -1,0 +1,8 @@
+{
+  "grid_step_in": 0.5,
+  "lying_shoulder_above_bed_in": 7,
+  "upright_shoulder_above_bed_in": 25,
+  "horizontal_fov_deg": [70, 90, 110],
+  "baseline_in": [12, 18, 24, 36, 48],
+  "height_in": [60, 72, 84, 89, 90]
+}

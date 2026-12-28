@@ -177,3 +177,53 @@ The percentage denominator is the entire room footprint, including furniture
 and the entrance. The calculation checks image boundaries alone. It does
 not test whether a wall, furniture or a person blocks the path to a lens.
 The area percentages cannot predict gesture recognition accuracy.
+
+## Analyze coverage across camera placements
+
+Open the interactive comparison from the repository root.
+
+```sh
+.venv/bin/python simulation/analyze_coverage.py
+```
+
+Click a table cell to map its sample points. Green means both cameras
+include the point, amber means one and red means neither. White areas in
+the room are outside the selected sample. The dark line marks the bar.
+
+- **1** compares the configured mounts. The left wall is a geometric reference
+  even where the closet makes installation impractical.
+- **2** varies horizontal field of view at the same resolution.
+- **3** varies lens spacing. In the corner, fixing the overhang changes
+  the bar angle as well. This changes both viewing direction and spacing.
+- **4** varies height. Wall cameras keep the same aim height, changing tilt.
+  The corner pair keeps its tilt relative to horizontal.
+
+Select a mount in view 1 before pressing 2, 3 or 4. A dash indicates an
+unavailable result. Select it to see why. The sweeps change one input at a
+time around the selected mount's defaults. They do not combine settings.
+
+### Interpreting the results
+
+Each percentage counts grid points inside both image rectangles at the
+specified shoulder height. The default grid uses half-inch cells. Desk
+samples fill the chair footprint. The two bed samples use the half of the
+mattress nearest the headboard. Lying shoulder height defaults to 7 inches
+above the mattress until measured. Upright height assumes 25 inches above
+the mattress. Open floor excludes furniture and the entrance recess.
+The entrance sample covers only the recess beyond the main room width.
+The whole-room column includes all floor space at seated shoulder height.
+
+This measures angular coverage of individual points. It cannot establish
+whether a person's whole arm fits, whether anything blocks either lens or
+whether a landmark detector can find a wrist. A wider field of view also
+reduces the pixels devoted to a given object at fixed resolution.
+
+For a finer grid, use `--step 0.25`. For local experiment settings, copy
+`simulation/config/examples/coverage.json` to `simulation/config/coverage.json`.
+Use `--example` to ignore personal configurations. The command below writes
+a summary image and CSV into the Git-ignored local configuration directory.
+The CSV contains counts for each zone, including missing and invalid cases.
+
+```sh
+.venv/bin/python simulation/analyze_coverage.py --save simulation/config/coverage.png --csv simulation/config/coverage.csv
+```
