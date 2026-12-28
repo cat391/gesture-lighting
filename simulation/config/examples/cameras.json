@@ -1,0 +1,15 @@
+{
+  "baseline_in": 24,
+  "height_in": 84,
+  "aim_height_in": 48,
+  "width_px": 1920,
+  "height_px": 1080,
+  "horizontal_fov_deg": 90,
+  "corner": {
+    "wall_gap_in": 2,
+    "baseline_in": 18,
+    "overhang_in": 5,
+    "height_above_doors_in": 6,
+    "tilt_deg": 25
+  }
+}

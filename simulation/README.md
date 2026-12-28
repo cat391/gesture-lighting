@@ -87,3 +87,68 @@ directory is ignored by Git. Exports of your own room include its dimensions.
 .venv/bin/python simulation/visualize.py --view plan --save simulation/config/plan.png
 .venv/bin/python simulation/visualize.py --view 3d --save simulation/config/room.png
 ```
+
+## Place a stereo camera pair
+
+From the repository root, choose a mounting wall. Omit `--wall` to hide the cameras.
+
+```sh
+.venv/bin/python simulation/visualize.py --wall desk
+.venv/bin/python simulation/visualize.py --wall left --view plan
+```
+
+The desk mount sits above the desk center. The left mount uses the straight
+section before the doorway. The bed mount sits halfway between the bed edge
+and standing lamp. The right mount sits halfway between the dresser and
+bedside lamps. The initial 3D angle keeps the selected wall at the back.
+
+L and R refer to the view **from the cameras**. When facing the bar you
+see R on your left. The short teal arrows show the lens directions. The
+simulation places the lens centers on the wall and checks that both fit on
+the same straight segment. It does not check brackets, windows or doors.
+
+The default bar has 24 inches between lenses and sits 84 inches above the
+floor. Each lens looks straight into the room with a downward tilt that
+reaches 48 inches above the floor halfway across the main room. Each lens
+has its own aim point. This keeps the optical axes parallel so a visible
+point has the same image row in both ideal cameras.
+
+To try another setup, copy the shared defaults once and edit the local file.
+
+```sh
+cp -n simulation/config/examples/cameras.json simulation/config/cameras.json
+```
+
+`baseline_in` sets lens spacing, `height_in` sets mounting height and
+`aim_height_in` controls tilt. The two cameras share the same resolution
+and horizontal field of view. Use `--example` to load both the synthetic
+room and the shared camera settings.
+
+Press **3** in either view to compare all four mounting walls at once.
+Match each pair and its aim arrows to the colored wall names at the top.
+Press **3** again to restore the original pair or the room alone.
+
+## Inspect the desk and closet corner
+
+```sh
+.venv/bin/python simulation/visualize.py --wall corner
+.venv/bin/python simulation/visualize.py --view detail --corner-spacing 24
+```
+
+Press **4** in corner mode for a rotatable close-up and a scaled overhead
+diagram. Press **1** to return to the full room. **3** compares the corner
+against the desk, bed and right wall. The original `--wall left` option
+remains a geometric reference above the center of the straight wall.
+
+The closet dimensions come from `room.json`. Door leaves share the opening
+equally. The pink path illustrates a vertical cable on the fixed strip next
+to the desk wall. It continues along a support to the center of the bar.
+The bottom of the path marks the floor, not a measured outlet location.
+
+The `corner` settings in `cameras.json` specify a separate lens spacing,
+distance above the door top, lens offsets from the two walls, downward tilt
+and distance one lens extends past the opening edge. At fixed overhang,
+changing the spacing also changes the horizontal viewing direction. The
+measurement labels refer to optical centers. The door trim, camera housings
+and support are illustrative. Door swing and mounting hardware clearance
+still need to be checked in the room.

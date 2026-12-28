@@ -99,6 +99,26 @@ def floor_outline(dimensions, estimates):
     return np.array([(x, y, 0) for x, y in points], dtype=float)
 
 
+@dataclass(frozen=True)
+class Closet:
+    """Closed doors occupy a vertical plane on the left wall."""
+
+    start_y: float
+    width: float
+    height: float
+    door_count: int
+
+    @property
+    def end_y(self):
+        """Locate the far jamb relative to the desk wall."""
+        return self.start_y + self.width
+
+    @property
+    def edges(self):
+        """Divide the opening into equal leaves when individual widths are unknown."""
+        return np.linspace(self.start_y, self.end_y, self.door_count + 1)
+
+
 @dataclass
 class Room:
     """Represent a room by its floor outline, ceiling height, furniture boxes, and lamp positions."""
@@ -107,6 +127,7 @@ class Room:
     height: float
     furniture: dict[str, Box]
     lamps: dict[str, np.ndarray]
+    closet: Closet | None = None
 
     @property
     def walls(self):
@@ -229,8 +250,32 @@ def build_room(config):
         for name, lamp in config["lamps"].items()
     }
 
+    floor = floor_outline(dimensions, estimates)
+    closet = None
+
+    if "closet" in config:
+        opening = config["closet"]
+        if opening["wall"] != "left":
+            raise ValueError("The closet model uses the left wall")
+
+        closet = Closet(
+            start_y=opening["offset_from_desk_wall"],
+            width=opening["width"],
+            height=opening["approximate_height"],
+            door_count=opening["door_count"],
+        )
+
+        # The left wall ends at the first turn into the entrance recess.
+        if not 0 <= closet.start_y < closet.end_y <= floor[2, 1]:
+            raise ValueError("Closet opening must fit the straight left wall")
+        if not 0 < closet.height < dimensions["approximate_ceiling_height"]:
+            raise ValueError("Closet height must be below the ceiling")
+        if not isinstance(closet.door_count, int) or closet.door_count < 1:
+            raise ValueError("Closet needs at least one door")
+
     room = Room(
-        floor=floor_outline(dimensions, estimates),
+        floor=floor,
+        closet=closet,
         height=dimensions["approximate_ceiling_height"],
         furniture=boxes,
         lamps=lamps,

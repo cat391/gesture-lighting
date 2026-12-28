@@ -10,6 +10,8 @@ from matplotlib.patches import Polygon, Rectangle
 from matplotlib.ticker import MultipleLocator
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
+from closet_view import draw_cable, draw_closet, draw_detail
+from placement import WALLS, load_camera_settings, place_cameras
 from room import CONFIG, build_room, load_config
 
 
@@ -72,7 +74,7 @@ def draw_plan(ax, room):
         ax.add_patch(footprint)
 
 
-def draw_room(ax, room):
+def draw_room(ax, room, wall=None):
     """Draw the room shell and shaded furniture boxes without perspective distortion."""
     width, depth, _ = room.floor.max(axis=0)
     ax.set(xlim=(0, width), ylim=(0, depth), zlim=(0, room.height))
@@ -81,7 +83,11 @@ def draw_room(ax, room):
     # Match the physical lengths of the axes. Otherwise Matplotlib stretches
     # the room to fit its default plot shape, making the ceiling look too low.
     ax.set_box_aspect((width, depth, room.height), zoom=0.96)
-    ax.view_init(elev=41, azim=65)
+
+    # Start with the selected wall at the back so the bar is easy to see.
+    # Only the observer moves here. The floor plan always matches the sketch.
+    azimuth = {"desk": 65, "left": 155, "bed": 245, "right": -25, "corner": 130}
+    ax.view_init(elev=28 if wall == "corner" else 41, azim=azimuth.get(wall, 65))
 
     for axis, label in zip((ax.xaxis, ax.yaxis, ax.zaxis), "XYZ"):
         axis.set_label_text(f"{label}  ·  inches")
@@ -127,7 +133,7 @@ def draw_room(ax, room):
     ax.add_collection3d(furniture)
 
 
-def draw_markers(ax, room, furniture_ids, is_3d):
+def draw_markers(ax, room, furniture_ids, is_3d, corner=False):
     """Place furniture numbers and lamp letters at their model coordinates."""
     for name, box in room.furniture.items():
         # Start in the middle of the top face. On a lamp stand, move the
@@ -135,12 +141,15 @@ def draw_markers(ax, room, furniture_ids, is_3d):
         center = box.vertices[4:].mean(axis=0)
         if name == "desk" and is_3d:
             # The chair back hides the middle of the desk at the starting angle.
-            center[0] += box.size[0] * 0.24
+            center[0] += box.size[0] * (-0.25 if corner else 0.24)
 
         if name in ("dresser", "nightstand"):
             target = room.lamps["dresser" if name == "dresser" else "bedside"]
             direction = 1 if target[0] < center[0] else -1
             center[0] += direction * box.size[0] * 0.26
+
+        if corner and name == "box_storage" and not is_3d:
+            center[0] -= box.size[0] * 0.24
 
         position = center if is_3d else center[:2]
         ax.text(
@@ -177,6 +186,53 @@ def draw_markers(ax, room, furniture_ids, is_3d):
             zorder=5,
             bbox=dict(boxstyle="circle,pad=0.4", fc=LAMP, ec="white", lw=1.5),
         )
+
+
+def draw_cameras(ax, pair, is_3d, bar_color="#006D68"):
+    """Mark each lens center and show the direction it faces."""
+    artists = []
+    cameras = (pair.left, pair.right)
+    positions = np.array([camera.position for camera in cameras])
+
+    # Dropping Z gives the overhead view of exactly the same stereo bar.
+    dimensions = 3 if is_3d else 2
+    artists.extend(
+        ax.plot(*positions[:, :dimensions].T, color=bar_color, lw=3, zorder=6)
+    )
+
+    for label, camera in zip(("L", "R"), cameras):
+        # The third rotation row is the unit forward vector in room coordinates.
+        # Draw just the first foot of the optical axis to keep the room readable.
+        direction = 12 * camera.rotation[2]
+        tip = camera.position + direction
+
+        if is_3d:
+            arrow = ax.quiver(
+                *camera.position, *direction, color=bar_color, lw=2, zorder=7
+            )
+        else:
+            arrow = ax.annotate(
+                "",
+                xy=tip[:2],
+                xytext=camera.position[:2],
+                zorder=7,
+                arrowprops=dict(arrowstyle="-|>", color=bar_color, lw=2),
+            )
+
+        marker = ax.text(
+            *camera.position[:dimensions],
+            label,
+            ha="center",
+            va="center",
+            color="white",
+            weight="bold",
+            fontsize=8,
+            bbox=dict(boxstyle="round,pad=0.3", fc=bar_color, ec="white"),
+            clip_on=False,
+            zorder=8,
+        )
+        artists.extend((arrow, marker))
+    return artists
 
 
 def draw_key(fig, room, furniture_ids):
@@ -223,11 +279,24 @@ def draw_key(fig, room, furniture_ids):
         coordinates = ", ".join(f"{value:g}" for value in room.lamps[name])
         row(0.21 - index * 0.072, letter, name, coordinates, LAMP)
 
+    return panel
 
-def create_viewer(config, initial_view="3d", interactive=True):
+
+def create_viewer(
+    config, initial_view="3d", interactive=True, wall=None, settings=None
+):
     """Build both views once so switching to the plan preserves the 3D rotation."""
+    if initial_view == "detail":
+        wall = "corner"
+
     room = build_room(config)
     furniture_ids = {name: item["id"] for name, item in config["furniture"].items()}
+
+    pair = None
+    if wall:
+        if settings is None:
+            settings = load_camera_settings()
+        pair = place_cameras(room, wall, settings)
 
     fig = plt.figure(figsize=(12, 7.6), facecolor=PAPER)
     fig.canvas.manager.set_window_title("Gesture Lighting")
@@ -240,14 +309,40 @@ def create_viewer(config, initial_view="3d", interactive=True):
         weight="bold",
     )
     title = fig.text(0.05, 0.866, "", color=INK, fontsize=21, weight="bold")
-    if interactive:
-        footer = (
-            "1   3D view      /      2   Floor plan      /      Drag to rotate in 3D"
+
+    summary = ""
+    if pair:
+        location = (
+            "Desk / closet corner" if wall == "corner" else f"{wall.capitalize()} wall"
         )
+        summary = (
+            f"{location}    /    {pair.baseline:g} in apart    /    "
+            f"{pair.left.position[2]:g} in high    /    {pair.tilt_deg:.1f}° down"
+        )
+
+        print(
+            f"{summary}    /    {room.height - pair.left.position[2]:g} in to ceiling"
+        )
+        print(f"Lens centers (in)    L {pair.left.position}    R {pair.right.position}")
+
+    status = fig.text(
+        0.97, 0.93, summary, ha="right", fontsize=9, weight="bold", color="#006D68"
+    )
+    if interactive:
+        footer = "1   3D view      /      2   Floor plan      /      3   Toggle all walls      /      Drag to rotate in 3D"
     elif initial_view == "plan":
         footer = "Grid spacing   12 in     /     Origin   upper right"
     else:
         footer = "Orthographic projection     /     Measurements in inches"
+
+    if wall == "corner":
+        if interactive:
+            footer = "1   Room    /    2   Plan    /    3   Compare    /    4   Corner detail    /    Pink   Cable"
+        else:
+            footer = "Teal   Camera bar     /     Pink   Proposed cable route     /     Lens centers in inches"
+
+    if not interactive and initial_view == "detail":
+        footer = "Teal   Stereo bar     /     Pink   Cable on solid wall     /     Camera housings and bracket illustrative"
 
     if config.get("estimates"):
         footer += "     /     Includes estimated dimensions"
@@ -258,26 +353,107 @@ def create_viewer(config, initial_view="3d", interactive=True):
         [0.01, 0.075, 0.66, 0.80], projection="3d", computed_zorder=False
     )
     plan = fig.add_axes([0.06, 0.12, 0.56, 0.675])
-    draw_room(scene, room)
+    draw_room(scene, room, wall)
     draw_plan(plan, room)
-    draw_key(fig, room, furniture_ids)
+    legend = draw_key(fig, room, furniture_ids)
+
+    draw_closet(scene, room, True)
+    draw_closet(plan, room, False)
+
+    # Cache the artists so switching layouts preserves the current viewing angle.
+    mount_artists = []
+    comparison_artists = []
+    if wall == "corner":
+        mount_artists.extend(draw_cable(scene, room, pair))
+        detail = fig.add_axes(
+            [0.01, 0.075, 0.66, 0.80], projection="3d", computed_zorder=False
+        )
+        detail.set_facecolor(PAPER)
+        detail_key = fig.add_axes([0.69, 0.08, 0.29, 0.81])
+        draw_detail(detail, detail_key, room, pair)
 
     for ax in (scene, plan):
         ax.set_facecolor(PAPER)
         ax.tick_params(labelsize=8, colors=MUTED)
-        draw_markers(ax, room, furniture_ids, is_3d=ax is scene)
+        draw_markers(
+            ax, room, furniture_ids, is_3d=ax is scene, corner=wall == "corner"
+        )
+        if pair:
+            mount_artists.extend(draw_cameras(ax, pair, is_3d=ax is scene))
+
+    def toggle_walls():
+        """Keep both views in sync without resetting the viewing angle."""
+        if not comparison_artists:
+            colors = {
+                "desk": "#006D68",
+                "left": "#3655A4",
+                "bed": "#A53761",
+                "right": "#7543A4",
+            }
+            options = settings if settings is not None else load_camera_settings()
+            try:
+                pairs = {}
+                for name in WALLS:
+                    if name == "left" and wall == "corner":
+                        pairs["corner"] = pair
+                        colors["corner"] = colors["left"]
+                    else:
+                        pairs[name] = place_cameras(room, name, options)
+            except ValueError as error:
+                status.set_text(str(error))
+                return
+
+            for index, (name, candidate) in enumerate(pairs.items()):
+                color = colors[name]
+                for ax in (scene, plan):
+                    comparison_artists.extend(
+                        draw_cameras(ax, candidate, ax is scene, color)
+                    )
+                label = fig.text(
+                    0.61 + index * 0.1,
+                    0.93,
+                    name.capitalize(),
+                    color=color,
+                    fontsize=10,
+                    weight="bold",
+                    ha="center",
+                )
+                comparison_artists.append(label)
+
+        show_all = status.get_visible()
+        status.set_visible(not show_all)
+        for artist in mount_artists:
+            artist.set_visible(not show_all)
+        for artist in comparison_artists:
+            artist.set_visible(show_all)
 
     def show_view(view):
         """Only the visible axes should respond to mouse navigation."""
         scene.set_visible(view == "3d")
         plan.set_visible(view == "plan")
-        title.set_text("Room in 3D" if view == "3d" else "Floor plan")
+        legend.set_visible(view != "detail")
+        if wall == "corner":
+            detail.set_visible(view == "detail")
+            detail_key.set_visible(view == "detail")
+
+        titles = {"3d": "Room in 3D", "plan": "Floor plan", "detail": "Corner mount"}
+        title.set_text(titles[view])
 
     def on_key(event):
         """Switch views without changing the underlying geometry."""
         if event.key in ("1", "2"):
             show_view("3d" if event.key == "1" else "plan")
-            fig.canvas.draw_idle()
+        elif event.key == "3":
+            if wall == "corner" and detail.get_visible():
+                show_view("3d")
+            toggle_walls()
+        elif event.key == "4" and wall == "corner":
+            if not status.get_visible():
+                toggle_walls()
+            show_view("detail")
+        else:
+            return
+        fig.canvas.draw_idle()
 
     fig.canvas.mpl_connect("key_press_event", on_key)
     show_view(initial_view)
@@ -288,15 +464,39 @@ def main():
     """Open the interactive viewer or export the selected view as an image."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--example", action="store_true", help="Use the synthetic room")
-    parser.add_argument("--view", choices=["3d", "plan"], default="3d")
+    parser.add_argument("--view", choices=["3d", "plan", "detail"], default="3d")
     parser.add_argument(
         "--save", type=Path, help="Write an image instead of opening a window"
     )
+    parser.add_argument(
+        "--wall", choices=(*WALLS, "corner"), help="Place a stereo bar on this wall"
+    )
+    parser.add_argument(
+        "--corner-spacing",
+        type=float,
+        metavar="INCHES",
+        help="Compare a different lens spacing at the same door overhang",
+    )
     args = parser.parse_args()
+
+    if args.corner_spacing is not None or args.view == "detail":
+        if args.wall not in (None, "corner"):
+            parser.error("Corner settings require --wall corner")
+        args.wall = "corner"
 
     path, config = load_config(args.example)
     print(f"Viewing {path.relative_to(CONFIG.parent)}")
-    figure = create_viewer(config, args.view, interactive=args.save is None)
+    settings = load_camera_settings(args.example) if args.wall or args.example else None
+    if args.corner_spacing is not None:
+        settings["corner"]["baseline_in"] = args.corner_spacing
+
+    figure = create_viewer(
+        config,
+        args.view,
+        interactive=args.save is None,
+        wall=args.wall,
+        settings=settings,
+    )
 
     if args.save:
         figure.savefig(args.save, dpi=160)

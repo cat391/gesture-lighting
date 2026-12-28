@@ -11,6 +11,7 @@ from matplotlib.backend_bases import KeyEvent, MouseEvent
 import numpy as np
 import pytest
 
+from placement import load_camera_settings, place_cameras
 from room import build_room
 from visualize import create_viewer
 
@@ -77,3 +78,42 @@ def test_plan_scale_and_positions(viewer, measurements):
     for patch, box in zip(footprints, room.furniture.values(), strict=True):
         np.testing.assert_allclose(patch.get_xy(), box.origin[:2])
         np.testing.assert_allclose(patch.get_bbox().max, box.upper[:2])
+
+
+def test_stereo_bar_in_both_views(measurements):
+    """The plan should show the same lens centers as the 3D scene, minus Z."""
+    config = measurements["room"]
+    settings = load_camera_settings(example=True)
+    pair = place_cameras(build_room(config), "desk", settings)
+    expected = np.array([pair.left.position, pair.right.position])
+
+    figure = create_viewer(config, wall="desk", settings=settings)
+    try:
+        scene, plan, _ = figure.axes
+        np.testing.assert_allclose(scene.lines[-1].get_data_3d(), expected.T)
+        np.testing.assert_allclose(plan.lines[-1].get_xydata(), expected[:, :2])
+    finally:
+        plt.close(figure)
+
+
+@pytest.mark.parametrize("wall", [None, "bed"])
+def test_toggle_all_walls(measurements, wall):
+    """Compare four pairs, switch views, then recover the starting layout."""
+    figure = create_viewer(
+        measurements["room"], wall=wall, settings=load_camera_settings(example=True)
+    )
+    try:
+        scene, plan, _ = figure.axes
+        scene.view_init(elev=30, azim=20)
+        initial = 2 if wall else 0
+        for key, count in [("3", 8), ("2", 8), ("3", initial), ("1", initial)]:
+            event = KeyEvent("key_press_event", figure.canvas, key=key)
+            figure.canvas.callbacks.process(event.name, event)
+            for ax in (scene, plan):
+                lenses = [
+                    t for t in ax.texts if t.get_visible() and t.get_text() in ("L", "R")
+                ]
+                assert len(lenses) == count
+        assert (scene.elev, scene.azim) == (30, 20)
+    finally:
+        plt.close(figure)
