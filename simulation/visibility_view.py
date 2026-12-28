@@ -4,6 +4,7 @@ import numpy as np
 from matplotlib.collections import PolyCollection
 
 from anatomy import head_geometry
+from triangulation import triangulate_landmarks
 from visibility import END_ON_DEG, LANDMARKS, VISIBLE
 from visualize import INK, MUTED
 
@@ -138,8 +139,11 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked):
             color=HIDDEN if view.foreshortened else MUTED,
         )
 
-    columns = (0, 0.255, 0.53, 0.82)
-    for x, label in zip(columns, ("LANDMARK", "LEFT LENS", "RIGHT LENS", "STEREO")):
+    result = triangulate_landmarks(pair, report)
+    columns = (0, 0.215, 0.445, 0.675)
+    for x, label in zip(
+        columns, ("LANDMARK", "LEFT LENS", "RIGHT LENS", "ROOM XYZ  (in)")
+    ):
         panel.text(x, 0.39, label, color=MUTED, fontsize=9, weight="bold")
 
     for i, landmark in enumerate(LANDMARKS):
@@ -156,12 +160,17 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked):
                 fontsize=10.5,
                 va="center",
             )
-        shared = report.shared[i]
+        # Format after triangulation so rounding the display has no effect
+        # on the recovered depth. Never fill a hidden joint from the model.
+        coordinates = result.status[i]
+        if result.valid[i]:
+            coordinates = ",  ".join(f"{value:.2f}" for value in result.points_in[i])
         panel.text(
             columns[3],
             y,
-            "Both" if shared else "Missing",
-            color=CLEAR if shared else HIDDEN,
+            coordinates,
+            fontsize=10,
+            color=CLEAR if result.valid[i] else HIDDEN,
             va="center",
             weight="bold",
         )
@@ -169,7 +178,7 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked):
     panel.text(
         0,
         0.018,
-        f"Red crosses mark hidden points. The table names each blocker. End-on means under {END_ON_DEG}° to the sightline.",
+        f"XYZ uses both views. Red crosses mark hidden points. End-on means under {END_ON_DEG}° to the sightline.",
         fontsize=9.5,
         color=MUTED,
     )

@@ -11,6 +11,7 @@ from bent_reach import bent_angles
 from kinematics import ArmAngles
 from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
 from poses import Pose, PoseGenerator, SCENARIOS
+from triangulation import triangulate_landmarks
 from visibility import assess_visibility, LANDMARKS
 from skeleton import Arm, Point, Skeleton
 from zones import load_environment
@@ -204,6 +205,29 @@ def point_at(
     raise UnreachableTarget(reason)
 
 
+def print_reconstruction(pair, report):
+    """Show only measured pixels and the resulting room coordinates."""
+    result = triangulate_landmarks(pair, report)
+    print(
+        "    Joint          Left (u, v)       Right (u, v)      Room XYZ (in)                   Residual L/R (px)"
+    )
+    for i, joint in enumerate(LANDMARKS):
+        if not result.valid[i]:
+            print(
+                f"    {joint:<14} {result.status[i]}   /   {report.left.status[i]} and {report.right.status[i]}"
+            )
+            continue
+
+        left, right = report.left.pixels[i], report.right.pixels[i]
+        x, y, z = result.points_in[i]
+        left_error, right_error = result.reprojection_error_px[i]
+        print(
+            f"    {joint:<14} ({left[0]:6.1f}, {left[1]:6.1f})  "
+            f"({right[0]:6.1f}, {right[1]:6.1f})  "
+            f"({x:7.2f}, {y:7.2f}, {z:7.2f})    {left_error:.2g} / {right_error:.2g}"
+        )
+
+
 def main():
     """Compare both arms and all lamps from the same repeatable starting poses."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -240,6 +264,11 @@ def main():
         default=DEFAULT_LIMITS.elbow_flexion,
         help="Maximum pointing elbow bend in degrees, 0 for straight arms only",
     )
+    parser.add_argument(
+        "--reconstruct",
+        action="store_true",
+        help="Recover room XYZ from the two camera views for each shared joint",
+    )
     args = parser.parse_args()
 
     try:
@@ -252,7 +281,7 @@ def main():
     room, body, experiment = load_environment(args.example)
     generator = PoseGenerator(room, body, experiment)
     pair = None
-    if args.visibility:
+    if args.visibility or args.reconstruct:
         try:
             pair = place_cameras(room, args.mount, load_camera_settings(args.example))
         except ValueError as error:
@@ -299,6 +328,10 @@ def main():
                 if pair:
                     report = assess_visibility(room, pair, gesture)
                     print(f"    {report.summary}")
+                    if args.reconstruct:
+                        print_reconstruction(pair, report)
+                    if not args.visibility:
+                        continue
                     for name, view in (("Left", report.left), ("Right", report.right)):
                         details = ", ".join(
                             f"{joint}={state}"

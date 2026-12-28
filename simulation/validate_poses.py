@@ -17,6 +17,7 @@ from anatomy import DEFAULT_LIMITS
 from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
 from pointing import SIDES, UnreachableTarget, point_at
 from poses import PoseGenerator, SCENARIOS
+from triangulation import triangulate_landmarks
 from visibility import LANDMARKS, VISIBLE, StereoVisibility, assess_visibility
 from zones import load_environment
 
@@ -86,27 +87,16 @@ class ArmPair(NamedTuple):
 
 def stereo_error(pair, report, points):
     """Reconstruct shared landmarks from ideal pixels and check them in inches."""
-    shared = np.array(report.shared)
-    if not shared.any():
+    if not any(report.shared):
         return None
 
-    # Each pixel supplies two linear equations for the same 3D point.
-    # Eliminate depth from P @ [x, y, z, 1] = depth * [u, v, 1].
-    equations = []
-    for camera, view in ((pair.left, report.left), (pair.right, report.right)):
-        projection = camera.projection_matrix
-        pixels = view.pixels[shared]
-        equations.append(projection[:2] - pixels[:, :, None] * projection[2])
-
-    # Solve all shared points together. The last right singular vector
-    # gives the homogeneous coordinates with the smallest residual.
-    system = np.concatenate(equations, axis=1)
-    _, _, vectors = np.linalg.svd(system)
-    homogeneous = vectors[:, -1]
-    if np.any(np.abs(homogeneous[:, 3]) < 1e-12):
-        raise ValueError("Stereo reconstruction produced a point at infinity")
-    recovered = homogeneous[:, :3] / homogeneous[:, 3:4]
-    return float(np.linalg.norm(recovered - points[shared], axis=1).max())
+    # The engine only sees the camera measurements. Compare with the known
+    # skeleton here, after reconstruction, to check ideal stereo geometry.
+    result = triangulate_landmarks(pair, report)
+    if not np.array_equal(result.valid, report.shared):
+        raise ValueError("An ideal stereo observation failed to reconstruct")
+    difference = result.points_in[result.valid] - np.asarray(points)[result.valid]
+    return float(np.linalg.norm(difference, axis=1).max())
 
 
 def evaluate(room, pair, pose, seed, lamp, side, limits):
