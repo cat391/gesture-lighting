@@ -148,3 +148,49 @@ def test_unavailable_initial_pose():
     generator = PoseGenerator(*load_environment(example=True))
     with pytest.raises(ValueError, match="Entrance"):
         create_pose_viewer(generator, selection=Selection(scenario="entering"))
+
+
+def test_camera_controls_preserve_angle_and_clear_stale_results(viewer):
+    """Check the two projected crops, transitions to rest and the mouse toggle."""
+    figure, generator = viewer
+    panel, scene = figure.axes
+    scene.view_init(elev=20, azim=37)
+    press(figure, "v")
+    inspection = figure.axes[2]
+    assert inspection.get_visible() and not scene.get_visible()
+    assert len(inspection.child_axes) == 2
+    assert any(text.get_text() == "Fingertip" for text in inspection.texts)
+
+    click(figure, "Rest")
+    assert not inspection.child_axes
+    assert any(text.get_text() == "No pointing gesture" for text in inspection.texts)
+    click(figure, "Right")
+    assert len(inspection.child_axes) == 2
+
+    switch = next(t for t in figure.texts if "Show room" in t.get_text())
+    x, y = switch.get_window_extent().get_points().mean(axis=0)
+    event = MouseEvent("button_press_event", figure.canvas, x, y, button=1)
+    figure.canvas.callbacks.process(event.name, event)
+    assert scene.get_visible() and not inspection.get_visible()
+    assert (scene.elev, scene.azim) == (20, 37)
+
+
+def test_camera_view_does_not_score_an_unreachable_pose():
+    """An invalid reach must never score the resting arm as a successful point."""
+    generator = PoseGenerator(*load_environment(example=True))
+    pose = generator.generate("standing")[0]
+    generator.room.lamps["standing"] = np.add(pose.skeleton().right.shoulder, [0, 0, 8])
+    pair = place_cameras(generator.room, "corner", load_camera_settings(example=True))
+    figure = create_pose_viewer(generator, pair, cameras=True)
+    try:
+        inspection = figure.axes[2]
+        assert not inspection.child_axes
+        assert any(
+            text.get_text() == "No pointing gesture" for text in inspection.texts
+        )
+        click(figure, "Dresser")
+        assert len(inspection.child_axes) == 2
+        click(figure, "C  Standing")
+        assert not inspection.child_axes
+    finally:
+        plt.close(figure)

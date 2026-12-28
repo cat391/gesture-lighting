@@ -8,7 +8,9 @@ import numpy as np
 
 from anatomy import DEFAULT_LIMITS, obstruction, turn_candidates
 from kinematics import ArmAngles
+from placement import load_camera_settings, place_cameras
 from poses import Pose, PoseGenerator, SCENARIOS
+from visibility import assess_visibility, LANDMARKS
 from skeleton import Arm, Point, Skeleton
 from zones import load_environment
 
@@ -181,6 +183,11 @@ def main():
     )
     parser.add_argument("--seed", type=int, default=0, help="Same seed as poses.py")
     parser.add_argument(
+        "--visibility",
+        action="store_true",
+        help="Report per-joint framing, blockers and forearm projection from the corner pair",
+    )
+    parser.add_argument(
         "--landmarks", action="store_true", help="Print the four arm points in inches"
     )
     args = parser.parse_args()
@@ -192,6 +199,12 @@ def main():
 
     room, body, experiment = load_environment(args.example)
     generator = PoseGenerator(room, body, experiment)
+    pair = None
+    if args.visibility:
+        try:
+            pair = place_cameras(room, "corner", load_camera_settings(args.example))
+        except ValueError as error:
+            parser.error(str(error))
     if args.seed < 0:
         parser.error("Use a nonnegative seed")
     if args.lamp is not None and args.lamp not in room.lamps:
@@ -231,6 +244,19 @@ def main():
                 if args.landmarks:
                     print("    Shoulder, elbow, wrist, index tip in room XYZ")
                     print(gesture.arm.points.round(2))
+                if pair:
+                    report = assess_visibility(room, pair, gesture)
+                    print(f"    {report.summary}")
+                    for name, view in (("Left", report.left), ("Right", report.right)):
+                        details = ", ".join(
+                            f"{joint}={state}"
+                            for joint, state in zip(LANDMARKS, view.status)
+                        )
+                        if view.forearm_px is not None:
+                            details += f"   /   {view.forearm_px:.1f} px, {view.angle_deg:.1f}°"
+                            if view.foreshortened:
+                                details += " (end-on)"
+                        print(f"    {name:6} {details}")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 Run .venv/bin/python simulation/pose_view.py from the project root.
 Click the controls or press 1–5 for poses, Tab for the other arm, Space
 for rest, T for the next lamp and [ or ] for a different sample.
+Press V to switch between the room and the two camera projections.
 """
 
 import argparse
@@ -16,7 +17,9 @@ import numpy as np
 
 from anatomy import DEFAULT_LIMITS, Torso
 from closet_view import draw_closet
-from kinematics import torso_axes
+from occlusion import build_obstacles, chair_surfaces, head_geometry
+from visibility import assess_visibility
+from visibility_view import draw_visibility
 from placement import load_camera_settings, place_cameras
 from pointing import SIDES, UnreachableTarget, point_at
 from poses import PoseGenerator, SCENARIOS
@@ -50,39 +53,26 @@ class Selection:
 
 def draw_chair(ax, room, pose):
     """Use a seat and backrest to show swivel inside the chair footprint."""
-    chair = room.furniture["desk_chair"]
-    center = (chair.upper + chair.origin) / 2
-    seated = pose.scenario == "desk"
-    # The sampled desk yaw is the initial chair heading. Only the pivot
-    # changes that heading. The additional torso twist leaves the chair still.
-    forward, left, up = torso_axes(pose.yaw_deg if seated else 0, 0)
-
-    # Only the chair's full height is measured. Its seat and backrest are
-    # visual guides and do not change the box used for floor placement.
-    center[2] = chair.size[2] * 0.42
-    radius = min(chair.size[:2]) * 0.45
-    angles = np.linspace(0, 2 * np.pi, 32)[:, None]
-    seat = center + radius * (np.cos(angles) * left + np.sin(angles) * forward)
-    back = center - radius * forward
-    edge = np.array([back - radius * left, back + radius * left])
-    top = edge + (chair.upper[2] - center[2]) * up
+    center, seat, back = chair_surfaces(room, pose)
+    base = center.copy()
+    base[2] = 0
     ax.add_collection3d(
         Poly3DCollection(
-            [seat, np.vstack([edge, top[::-1]])],
+            [seat, back],
             facecolors=["#85AFD3", "#98C2EA"],
             edgecolors=INK,
             linewidths=0.9,
             zorder=3,
         )
     )
-    ax.plot(*np.array([center, center - up * center[2]]).T, color=INK, lw=3, zorder=3)
+    ax.plot(*np.array([center, base]).T, color=INK, lw=3, zorder=3)
 
 
 def draw_skeleton(ax, pose, gesture):
     """Show measured arm segments and a short guide for the torso orientation."""
     skeleton = gesture.skeleton if gesture else pose.skeleton()
     center = skeleton.shoulder_center
-    forward, _, up = pose.axes
+    forward = pose.axes[0]
     torso = Torso.from_body(pose.body)
     rings = torso.surface(pose)
     ax.plot_surface(
@@ -96,10 +86,7 @@ def draw_skeleton(ax, pose, gesture):
     for ring in rings:
         ax.plot(*ring.T, color=REST, lw=1, zorder=10)
 
-    # The head is a visual guide and does not enter the landmark arrays.
-    body = pose.body
-    crown_height = body.standing_height - body.standing_shoulder_height
-    head = center + up * (crown_height * 0.65)
+    head, _ = head_geometry(pose)
     ax.plot(*np.array([center, head]).T, lw=3, color=REST, zorder=10)
     # The teal arrow shows where the chest faces after turning.
     ax.quiver(
@@ -288,9 +275,16 @@ def draw_panel(panel, selection, generator, gesture, blocked):
 
 
 def create_pose_viewer(
-    generator, pair=None, selection=Selection(), interactive=True, limits=DEFAULT_LIMITS
+    generator,
+    pair=None,
+    selection=Selection(),
+    interactive=True,
+    limits=DEFAULT_LIMITS,
+    cameras=False,
 ):
     """Keep the room and user's viewing angle intact while changing the pose."""
+    if cameras and pair is None:
+        raise ValueError("Camera view needs a stereo pair")
     room = generator.room
     fig = plt.figure(figsize=(13, 8), facecolor=PAPER)
     fig.canvas.manager.set_window_title("Gesture Lighting · Pointing simulator")
@@ -319,10 +313,26 @@ def create_pose_viewer(
     scene.tick_params(colors=MUTED, labelsize=8)
     scene.set_box_aspect([*room.floor[:, :2].max(axis=0), room.height], zoom=1.09)
 
+    switch = None
+    if interactive and pair:
+        switch = fig.text(
+            0.646,
+            0.941,
+            "",
+            ha="right",
+            va="center",
+            color="white",
+            weight="bold",
+            fontsize=10,
+            bbox=dict(boxstyle="round,pad=0.55", fc=INK, ec="none"),
+        )
     footer = "Drag to rotate     /     1–5   Pose     /     Tab   Arm     /     Space   Rest     /     T   Lamp     /     [  ]   Sample"
     if not interactive:
-        footer = "Measurements in inches    /    Camera visibility untested"
-    fig.text(0.045, 0.036, footer, fontsize=10, color=MUTED)
+        footer = "Simulated geometry    /    Estimated body and chair dimensions    /    Measurements in inches"
+    instructions = fig.text(0.045, 0.036, footer, fontsize=10, color=MUTED)
+    # Create the camera panel only when requested. Hide the room while
+    # inspecting the projections so a drag never resets the user's rotation.
+    inspection = None
 
     lamps = list(room.lamps)
     if selection.lamp not in lamps or selection.side not in SIDES:
@@ -336,7 +346,7 @@ def create_pose_viewer(
 
     def update(candidate):
         """Keep the last valid drawing when a scenario is unavailable."""
-        nonlocal selection, buttons
+        nonlocal selection, buttons, inspection
         try:
             pose = generator.generate(candidate.scenario, seed=candidate.seed)[0]
             gesture = None
@@ -366,7 +376,29 @@ def create_pose_viewer(
 
         selection = candidate
         notice.set_color(MUTED)
-        notice.set_text("Teal arrow   Chest direction     /     Torso shape estimated")
+        report = mesh = None
+        summary = "Teal arrow   Chest direction     /     Torso shape estimated"
+        if gesture and pair:
+            mesh = build_obstacles(room, gesture)
+            report = assess_visibility(room, pair, gesture, mesh=mesh)
+            summary = report.summary
+            if report.left.foreshortened or report.right.foreshortened:
+                summary += "    /    End-on forearm"
+            if not report.forearm_visible:
+                notice.set_color(WARNING)
+        notice.set_text(summary if not cameras or report else "Camera views")
+        scene.set_visible(not cameras)
+        if switch:
+            switch.set_text("V    Show room" if cameras else "V    Camera views")
+        if cameras:
+            if inspection is None:
+                inspection = fig.add_axes([0.045, 0.09, 0.6, 0.71])
+            draw_visibility(inspection, pair, gesture, report, mesh, blocked)
+        if inspection is not None:
+            inspection.set_visible(cameras)
+        instructions.set_text(
+            footer.replace("Drag to rotate", "Simulated crops") if cameras else footer
+        )
         for artist in overlay:
             artist.remove()
         fixed = set(scene.get_children())
@@ -385,9 +417,17 @@ def create_pose_viewer(
 
     notice = fig.text(0.045, 0.836, "", fontsize=10, color=WARNING)
 
+    def toggle_cameras():
+        """Inspect this same pose and seed from the actual lens positions."""
+        nonlocal cameras
+        cameras = not cameras
+        update(selection)
+
     def on_click(event):
         """Only handle clicks inside enabled controls, leaving 3D drags alone."""
-        if event.inaxes is panel and event.button == 1:
+        if switch and event.button == 1 and switch.get_bbox_patch().contains(event)[0]:
+            toggle_cameras()
+        elif event.inaxes is panel and event.button == 1:
             for box, change in buttons:
                 if box.contains(event)[0]:
                     update(replace(selection, **change))
@@ -411,7 +451,9 @@ def create_pose_viewer(
                 "]": {"seed": selection.seed + 1},
             }
         )
-        if event.key in changes:
+        if event.key == "v" and pair:
+            toggle_cameras()
+        elif event.key in changes:
             update(replace(selection, **changes[event.key]))
 
     update(selection)
@@ -426,6 +468,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--example", action="store_true", help="Use synthetic measurements"
+    )
+    parser.add_argument(
+        "--cameras", action="store_true", help="Start with the stereo visibility report"
     )
     parser.add_argument("--scenario", choices=SCENARIOS, default="standing")
     parser.add_argument("--arm", choices=(*SIDES, "rest"), default="right")
@@ -463,6 +508,7 @@ def main():
             selection,
             interactive=args.save is None,
             limits=replace(DEFAULT_LIMITS, chair_swivel=args.chair_swivel),
+            cameras=args.cameras,
         )
     except ValueError as error:
         parser.error(str(error))
