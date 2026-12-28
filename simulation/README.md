@@ -57,6 +57,63 @@ the shoulder, elbow, wrist or index fingertip. Each point holds XYZ in inches
 relative to the shoulder midpoint. Place the reference in the room before
 projecting the points into either camera.
 
+## Calculate joint positions from angles
+
+Forward kinematics starts at the midpoint between the shoulders. It uses
+the torso orientation and each arm's angles to locate the elbow, wrist
+and index fingertip in the room. All distances use inches and all angles
+use degrees.
+
+Run this example from the repository root. It uses your local body file
+when available. The right arm reaches forward with a slight elbow bend
+while the left arm hangs down. The shoulder position is illustrative.
+
+```sh
+(
+  cd simulation || exit 1
+  ../.venv/bin/python - <<'PYTHON'
+import json
+
+from kinematics import ArmAngles, forward_kinematics
+from skeleton import CONFIG, BodyMeasurements
+
+path = CONFIG / "body.json"
+if not path.exists():
+    path = CONFIG / "examples" / "body.json"
+
+body = BodyMeasurements.from_config(json.loads(path.read_text()))
+pose = forward_kinematics(
+    body,
+    shoulder_center=(60, 45, body.seated_shoulder_height),
+    right=ArmAngles(elbow_deg=15),
+)
+
+print("Right shoulder, elbow, wrist and index tip in room XYZ")
+print(pose.right.points.round(2))
+PYTHON
+)
+```
+
+The torso starts upright facing the desk. Apply `yaw_deg` to turn left,
+then `lean_deg` to lean forward, then `tilt_deg` to lean sideways to the
+left. Negative angles reverse each motion. With `lean_deg=-90`, a forward
+reach points at the ceiling as it would when lying on your back.
+
+Omit an arm to leave it alongside the torso. Pass `ArmAngles()` to reach
+straight forward. Both arms share the same controls.
+
+| Angle | Effect |
+| --- | --- |
+| `outward_deg` | Swing toward that arm's side. Use 90 on both sides for the T pose. |
+| `elevation_deg` | Raise the upper arm from horizontal. Use -90 for down and 90 for up. |
+| `twist_deg` | Rotate the elbow's bending plane. For a forward reach, 90 turns the bend inward. |
+| `elbow_deg` | Bend from straight (0) toward a fully folded arm (180). |
+
+The index finger stays aligned with the forearm. These are geometric
+rotations. They preserve lengths even for poses that would be uncomfortable
+or intersect furniture. The resulting `pose.arm_points` already contains
+room coordinates and can go directly into either camera's `project` method.
+
 ## Inspect the room geometry
 
 Run these commands from the repository root. The first uses a local room
