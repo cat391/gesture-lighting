@@ -18,7 +18,7 @@ from matplotlib.patches import Polygon
 
 from closet_view import draw_closet
 from frustum import clip_polygon, inside_frame
-from placement import WALLS, load_camera_settings, place_cameras
+from placement import DEFAULT_MOUNT, WALLS, load_camera_settings, place_cameras
 from room import build_room, load_config
 from visualize import COLORS, INK, MUTED, PAPER, draw_cameras, draw_plan
 
@@ -197,17 +197,17 @@ def create_projection_view(room, pair, point, interactive=True):
 
 
 def main():
-    """Use the corner mount when the room has a closet, otherwise use the desk."""
+    """Use the selected stereo mount unless a wall is requested explicitly."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--point", nargs=3, type=float, metavar=("X", "Y", "Z"))
-    parser.add_argument("--wall", choices=(*WALLS, "corner"))
+    parser.add_argument("--wall", choices=(*WALLS, "corner", "dresser"))
     parser.add_argument("--example", action="store_true")
     parser.add_argument("--save", type=Path)
     args = parser.parse_args()
 
     _, config = load_config(args.example)
     room = build_room(config)
-    wall = args.wall or ("corner" if room.closet else "desk")
+    wall = args.wall or DEFAULT_MOUNT
     settings = load_camera_settings(args.example)
 
     # Begin above the open floor, using the main rectangle rather than the

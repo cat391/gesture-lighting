@@ -85,3 +85,25 @@ def test_invalid_measurements(room, settings, key, value):
     settings[key] = value
     with pytest.raises(ValueError):
         place_cameras(room, "desk", settings)
+
+
+def test_dresser_mount(room, settings):
+    """Reproduce the tested lens heights, diagonal spacing and direction."""
+    pair = place_cameras(room, "dresser", settings)
+    midpoint = np.mean([pair.left.position, pair.right.position], axis=0)
+    np.testing.assert_allclose(midpoint, [10, 10, 89])
+    assert pair.baseline == pytest.approx(18)
+    assert pair.tilt_deg == pytest.approx(35)
+    assert pair.left.position[0] < pair.right.position[0]
+    np.testing.assert_allclose(pair.left.rotation, pair.right.rotation)
+    forward = pair.left.rotation[2]
+    assert np.degrees(np.arctan2(forward[0], forward[1])) == pytest.approx(40)
+    assert np.subtract(
+        pair.left.position, pair.right.position
+    ) @ forward == pytest.approx(0)
+
+
+def test_dresser_mount_keeps_both_lenses_inside(room, settings):
+    settings["dresser"]["baseline_in"] = 40
+    with pytest.raises(ValueError, match="outside"):
+        place_cameras(room, "dresser", settings)

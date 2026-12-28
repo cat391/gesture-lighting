@@ -8,7 +8,7 @@ import numpy as np
 
 from anatomy import DEFAULT_LIMITS, obstruction, turn_candidates
 from kinematics import ArmAngles
-from placement import load_camera_settings, place_cameras
+from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
 from poses import Pose, PoseGenerator, SCENARIOS
 from visibility import assess_visibility, LANDMARKS
 from skeleton import Arm, Point, Skeleton
@@ -190,6 +190,12 @@ def main():
     parser.add_argument(
         "--landmarks", action="store_true", help="Print the four arm points in inches"
     )
+    parser.add_argument(
+        "--mount",
+        choices=("dresser", "corner"),
+        default=DEFAULT_MOUNT,
+        help="Choose the dresser or the original closet corner",
+    )
     args = parser.parse_args()
 
     try:
@@ -202,7 +208,7 @@ def main():
     pair = None
     if args.visibility:
         try:
-            pair = place_cameras(room, "corner", load_camera_settings(args.example))
+            pair = place_cameras(room, args.mount, load_camera_settings(args.example))
         except ValueError as error:
             parser.error(str(error))
     if args.seed < 0:

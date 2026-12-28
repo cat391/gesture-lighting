@@ -12,7 +12,7 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 from field_view import CoverageOverlay
 from closet_view import draw_cable, draw_closet, draw_detail
-from placement import WALLS, load_camera_settings, place_cameras
+from placement import DEFAULT_MOUNT, WALLS, load_camera_settings, place_cameras
 from room import CONFIG, build_room, load_config
 
 
@@ -87,8 +87,17 @@ def draw_room(ax, room, wall=None):
 
     # Start with the selected wall at the back so the bar is easy to see.
     # Only the observer moves here. The floor plan always matches the sketch.
-    azimuth = {"desk": 65, "left": 155, "bed": 245, "right": -25, "corner": 130}
-    ax.view_init(elev=28 if wall == "corner" else 41, azim=azimuth.get(wall, 65))
+    azimuth = {
+        "desk": 65,
+        "left": 155,
+        "bed": 245,
+        "right": -25,
+        "corner": 130,
+        "dresser": 65,
+    }
+    ax.view_init(
+        elev=28 if wall in ("corner", "dresser") else 41, azim=azimuth.get(wall, 65)
+    )
 
     for axis, label in zip((ax.xaxis, ax.yaxis, ax.zaxis), "XYZ"):
         axis.set_label_text(f"{label}  ·  inches")
@@ -322,8 +331,8 @@ def create_viewer(
 
     summary = ""
     if pair:
-        location = (
-            "Desk / closet corner" if wall == "corner" else f"{wall.capitalize()} wall"
+        location = {"corner": "Desk / closet corner", "dresser": "Dresser corner"}.get(
+            wall, f"{wall.capitalize()} wall"
         )
         summary = (
             f"{location}    /    {pair.baseline:g} in apart    /    "
@@ -437,9 +446,9 @@ def create_viewer(
             try:
                 pairs = {}
                 for name in WALLS:
-                    if name == "left" and wall == "corner":
-                        pairs["corner"] = pair
-                        colors["corner"] = colors["left"]
+                    if (name, wall) in (("left", "corner"), ("right", "dresser")):
+                        pairs[wall] = pair
+                        colors[wall] = colors[name]
                     else:
                         pairs[name] = place_cameras(room, name, options)
             except ValueError as error:
@@ -527,7 +536,9 @@ def main():
         "--save", type=Path, help="Write an image instead of opening a window"
     )
     parser.add_argument(
-        "--wall", choices=(*WALLS, "corner"), help="Place a stereo bar on this wall"
+        "--wall",
+        choices=(*WALLS, "corner", "dresser"),
+        help="Place a stereo bar on this wall",
     )
     parser.add_argument(
         "--corner-spacing",
@@ -555,7 +566,7 @@ def main():
 
     path, config = load_config(args.example)
     if show_fov and not args.wall:
-        args.wall = "corner" if "closet" in config else "desk"
+        args.wall = DEFAULT_MOUNT
 
     if args.slice_height is not None:
         ceiling = config["room"]["approximate_ceiling_height"]

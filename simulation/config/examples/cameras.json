@@ -5,6 +5,12 @@
   "width_px": 1920,
   "height_px": 1080,
   "horizontal_fov_deg": 90,
+  "dresser": {
+    "midpoint_in": [10, 10, 89],
+    "baseline_in": 18,
+    "yaw_deg": 40,
+    "tilt_deg": 35
+  },
   "corner": {
     "wall_gap_in": 2,
     "baseline_in": 18,

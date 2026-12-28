@@ -9,6 +9,7 @@ from camera import Camera
 from room import CONFIG, Room
 
 
+DEFAULT_MOUNT = "dresser"
 WALLS = ("desk", "left", "bed", "right")
 
 
@@ -21,9 +22,11 @@ def load_camera_settings(example=False):
     settings = json.loads(path.read_text(encoding="utf-8"))
 
     # Local files created before corner mounts existed still work.
-    if "corner" not in settings:
+    if "corner" not in settings or "dresser" not in settings:
         defaults = CONFIG / "examples" / "cameras.json"
-        settings["corner"] = json.loads(defaults.read_text(encoding="utf-8"))["corner"]
+        mounts = json.loads(defaults.read_text(encoding="utf-8"))
+        for name in ("corner", "dresser"):
+            settings.setdefault(name, mounts[name])
 
     return settings
 
@@ -97,6 +100,34 @@ def parallel_pair(left, right, aim_offset, settings):
     )
 
 
+def dresser_pair(room, settings):
+    """Place a diagonal stereo bar above the dresser at the floor plan origin."""
+    mount = settings["dresser"]
+    center = np.asarray(mount["midpoint_in"], dtype=float)
+    spacing = mount["baseline_in"]
+    yaw = np.radians(mount["yaw_deg"])
+    tilt = np.radians(mount["tilt_deg"])
+    if center.shape != (3,) or not np.isfinite(center).all():
+        raise ValueError("The dresser bar needs a finite XYZ midpoint")
+    if not np.isfinite(spacing) or spacing <= 0:
+        raise ValueError("Lens spacing must be positive and finite")
+    if not 0 < yaw < np.pi / 2 or not 0 <= tilt < np.pi / 2:
+        raise ValueError("Aim the dresser cameras into the room")
+
+    # Start facing away from the desk wall (+Y). Yaw turns the lenses toward
+    # the closet (+X), while the stereo bar stays perpendicular to their aim.
+    right = np.array([np.cos(yaw), -np.sin(yaw), 0])
+    forward = np.array([np.sin(yaw), np.cos(yaw), -np.tan(tilt)])
+    left_lens = center - right * spacing / 2
+    right_lens = center + right * spacing / 2
+
+    if not room.furniture["dresser"].upper[2] < center[2] < room.height:
+        raise ValueError("Keep the lenses above the dresser and below the ceiling")
+    if not all(room.contains(lens) for lens in (left_lens, right_lens)):
+        raise ValueError("The dresser bar extends outside the room")
+    return parallel_pair(left_lens, right_lens, 12 * np.cos(tilt) * forward, settings)
+
+
 def corner_pair(room, settings):
     """Span the desk and closet walls diagonally while keeping the lenses parallel."""
     closet = room.closet
@@ -157,6 +188,8 @@ def cable_route(room, pair):
 
 def place_cameras(room: Room, wall: str, settings: dict) -> StereoPair:
     """Build two parallel cameras with identical lenses and a shared tilt."""
+    if wall == "dresser":
+        return dresser_pair(room, settings)
     if wall == "corner":
         return corner_pair(room, settings)
 

@@ -20,7 +20,7 @@ from closet_view import draw_closet
 from occlusion import build_obstacles, chair_surfaces, head_geometry
 from visibility import assess_visibility
 from visibility_view import draw_visibility
-from placement import load_camera_settings, place_cameras
+from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
 from pointing import SIDES, UnreachableTarget, point_at
 from poses import PoseGenerator, SCENARIOS
 from visualize import INK, LAMP, LAMP_LABELS, MUTED, PAPER, draw_cameras, draw_room
@@ -306,7 +306,11 @@ def create_pose_viewer(
     fixed_boxes = {
         name: box for name, box in room.furniture.items() if name != "desk_chair"
     }
-    draw_room(scene, replace(room, furniture=fixed_boxes), "corner")
+    # Show the installed pair against the far wall when opening a new pose.
+    mount = (
+        "dresser" if pair and pair.left.position[0] < room.floor[1, 0] / 2 else "corner"
+    )
+    draw_room(scene, replace(room, furniture=fixed_boxes), mount)
     draw_closet(scene, room, True)
     if pair:
         draw_cameras(scene, pair, True)
@@ -485,15 +489,19 @@ def main():
     parser.add_argument(
         "--save", type=Path, help="Save a snapshot instead of opening a window"
     )
+    parser.add_argument(
+        "--mount",
+        choices=("dresser", "corner"),
+        default=DEFAULT_MOUNT,
+        help="Choose the dresser or the original closet corner",
+    )
     args = parser.parse_args()
 
     try:
         generator = PoseGenerator(*load_environment(args.example))
-        pair = None
-        if generator.room.closet:
-            pair = place_cameras(
-                generator.room, "corner", load_camera_settings(args.example)
-            )
+        pair = place_cameras(
+            generator.room, args.mount, load_camera_settings(args.example)
+        )
         resting = args.arm == "rest"
         selection = Selection(
             args.scenario,
