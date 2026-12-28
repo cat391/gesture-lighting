@@ -6,6 +6,20 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+class Projection:
+    """Image coordinates and signed forward depth for one point or a batch.
+
+    Pixels stay fractional for triangulation. A point in front of the lens
+    can have valid coordinates outside the image. Points on or behind the
+    camera plane have no usable image coordinates and receive NaNs.
+    """
+
+    pixels: np.ndarray
+    depth_in: np.ndarray
+    in_frame: np.ndarray
+
+
+@dataclass(frozen=True)
 class Camera:
     """Describe a camera by its optical center, aim point and image settings.
 
@@ -111,6 +125,43 @@ class Camera:
         Only points with positive depth are in front of the camera.
         """
         return self.intrinsic_matrix @ self.extrinsic_matrix
+
+    def project(self, points) -> Projection:
+        """Map room points shaped (..., 3) to pixels shaped (..., 2).
+
+        The upper-left corner belongs to the image. The lower and right
+        boundaries are excluded, since pixel indices stop at height - 1
+        and width - 1. This test does not account for physical obstructions.
+        """
+        points = np.asarray(points, dtype=float)
+        if points.shape[-1:] != (3,) or not np.isfinite(points).all():
+            raise ValueError("Expected finite XYZ coordinates for each point")
+
+        # Subtract the lens position before rotating. Each point is a row,
+        # so the transpose applies the same rotation as R @ (point - center).
+        local = (points - self.position) @ self.rotation.T
+        depth = local[..., 2]
+        in_front = depth > 1e-10  # Ignore roundoff for points on the lens plane.
+
+        # At twice the depth, the same offset from the optical axis appears
+        # half as far from the image center. Skip invalid divisions entirely.
+        pixels = np.full(local.shape[:-1] + (2,), np.nan)
+        np.divide(
+            local[..., :2], depth[..., None], out=pixels, where=in_front[..., None]
+        )
+
+        image_size = np.array([self.width_px, self.height_px])
+        pixels *= self.focal_length_px
+        pixels += image_size / 2
+
+        # A theoretical edge can land a few trillionths of a pixel either
+        # side of its boundary after rotation. Snap only numerical noise.
+        tolerance = 1e-9
+        pixels = np.where(np.abs(pixels) < tolerance, 0, pixels)
+        pixels = np.where(np.abs(pixels - image_size) < tolerance, image_size, pixels)
+
+        in_frame = in_front & np.all((pixels >= 0) & (pixels < image_size), axis=-1)
+        return Projection(pixels, depth, in_frame)
 
 
 def main():
