@@ -1,0 +1,309 @@
+"""Produces 3D/2D visualizations of room geometry and furniture placement, including lamp targets. Used to validate configurations."""
+
+import argparse
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import to_rgb
+from matplotlib.patches import Polygon, Rectangle
+from matplotlib.ticker import MultipleLocator
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+from room import CONFIG, build_room, load_config
+
+
+INK = "#18334A"
+MUTED = "#506A7C"
+PAPER = "#F6F8F9"
+LAMP = "#C54B16"
+LAMP_LABELS = {"dresser": "A", "bedside": "B", "standing": "C"}
+
+# Group furniture by use. The numbers identify individual pieces in both views.
+COLORS = {
+    "desk": "#98C2EA",
+    "desk_chair": "#98C2EA",
+    "keyboard": "#BDB4E0",
+    "bed": "#80CFBC",
+    "nightstand": "#80CFBC",
+    "box_storage": "#E7C89F",
+    "dresser": "#E7C89F",
+    "small_dresser": "#E7C89F",
+}
+
+
+def draw_plan(ax, room):
+    """Project the floor and furniture onto the XY plane at a uniform scale."""
+    width, depth, _ = room.floor.max(axis=0)
+
+    # Matplotlib normally increases X to the right and Y upward. Reverse both
+    # so the origin stays at the top right, just like the hand-drawn plan.
+    ax.set_xlim(width + 3, -3)
+    ax.set_ylim(depth + 3, -3)
+    ax.set_aspect("equal")
+    ax.xaxis.tick_top()
+    ax.yaxis.tick_right()
+    ax.set_xlabel("X  ·  inches")
+    ax.set_ylabel("Y  ·  inches")
+    ax.set_frame_on(False)
+
+    # Clip the one-foot grid to the floor, including the diagonal entrance.
+    floor = Polygon(room.floor[:, :2], facecolor="white", edgecolor=INK, linewidth=2)
+    ax.add_patch(floor)
+
+    ax.set_axisbelow("line")
+    for axis in (ax.xaxis, ax.yaxis):
+        axis.set_major_locator(MultipleLocator(24))
+        axis.set_minor_locator(MultipleLocator(12))
+        axis.grid(which="both", color="#DDE5E9", linewidth=0.7)
+        for tick in axis.get_major_ticks() + axis.get_minor_ticks():
+            tick.gridline.set_clip_path(floor)
+
+    for name, box in room.furniture.items():
+        box_width, box_depth, _ = box.size
+        footprint = Rectangle(
+            box.origin[:2],
+            box_width,
+            box_depth,
+            facecolor=COLORS[name],
+            edgecolor=INK,
+            zorder=3,
+        )
+        ax.add_patch(footprint)
+
+
+def draw_room(ax, room):
+    """Draw the room shell and shaded furniture boxes without perspective distortion."""
+    width, depth, _ = room.floor.max(axis=0)
+    ax.set(xlim=(0, width), ylim=(0, depth), zlim=(0, room.height))
+    ax.set_proj_type("ortho")
+
+    # Match the physical lengths of the axes. Otherwise Matplotlib stretches
+    # the room to fit its default plot shape, making the ceiling look too low.
+    ax.set_box_aspect((width, depth, room.height), zoom=0.96)
+    ax.view_init(elev=41, azim=65)
+
+    for axis, label in zip((ax.xaxis, ax.yaxis, ax.zaxis), "XYZ"):
+        axis.set_label_text(f"{label}  ·  inches")
+        axis.set_major_locator(MultipleLocator(24))
+        axis.pane.set_visible(False)
+    ax.grid(False)
+
+    # Keep the transparent shell behind the furniture as the view rotates.
+    floor = Poly3DCollection([room.floor], facecolors="white", edgecolors=INK, zorder=0)
+    walls = Poly3DCollection(
+        room.walls,
+        facecolors="#6E9DB21A",
+        edgecolors="#6E94A67A",
+        linewidths=0.8,
+        zorder=1,
+    )
+    ax.add_collection3d(floor)
+    ax.add_collection3d(walls)
+
+    # Box.vertices lists the bottom corners first, then the matching top four.
+    # Connect each bottom edge to its top edge to form a side of the box.
+    face_indices = [
+        [0, 1, 2, 3],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ]
+    brightness = [0.62, 1.0, 0.84, 0.72, 0.84, 0.72]
+    faces = []
+    colors = []
+
+    # One collection lets Matplotlib sort faces across neighboring boxes.
+    for name, box in room.furniture.items():
+        faces.extend(box.vertices[face_indices])
+        base_color = np.array(to_rgb(COLORS[name]))
+        colors.extend(base_color * shade for shade in brightness)
+
+    furniture = Poly3DCollection(
+        faces, facecolors=colors, edgecolors=INK, linewidths=0.7, zorder=2
+    )
+    ax.add_collection3d(furniture)
+
+
+def draw_markers(ax, room, furniture_ids, is_3d):
+    """Place furniture numbers and lamp letters at their model coordinates."""
+    for name, box in room.furniture.items():
+        # Start in the middle of the top face. On a lamp stand, move the
+        # number toward the free end so the two markers stay distinguishable.
+        center = box.vertices[4:].mean(axis=0)
+        if name == "desk" and is_3d:
+            # The chair back hides the middle of the desk at the starting angle.
+            center[0] += box.size[0] * 0.24
+
+        if name in ("dresser", "nightstand"):
+            target = room.lamps["dresser" if name == "dresser" else "bedside"]
+            direction = 1 if target[0] < center[0] else -1
+            center[0] += direction * box.size[0] * 0.26
+
+        position = center if is_3d else center[:2]
+        ax.text(
+            *position,
+            str(furniture_ids[name]),
+            ha="center",
+            va="center",
+            color=INK,
+            weight="bold",
+            fontsize=10,
+            zorder=4,
+        )
+
+    for name, target in room.lamps.items():
+        letter = LAMP_LABELS[name]
+        x, y, height = target
+
+        if is_3d:
+            # Draw the height guide from the supporting surface. The standing
+            # lamp starts at floor level, while the other two sit on furniture.
+            support = {"dresser": "dresser", "bedside": "nightstand"}.get(name)
+            base = room.furniture[support].upper[2] if support else 0
+            ax.plot([x, x], [y, y], [base, height], color=LAMP, ls="--", lw=1, zorder=3)
+
+        position = target if is_3d else target[:2]
+        ax.text(
+            *position,
+            letter,
+            ha="center",
+            va="center",
+            color="white",
+            weight="bold",
+            fontsize=9,
+            zorder=5,
+            bbox=dict(boxstyle="circle,pad=0.4", fc=LAMP, ec="white", lw=1.5),
+        )
+
+
+def draw_key(fig, room, furniture_ids):
+    """Keep labels and measurements readable even when the room rotates."""
+    panel = fig.add_axes([0.69, 0.08, 0.29, 0.81])
+    panel.set_axis_off()
+    panel.set_navigate(False)
+
+    def row(y, label, name, values, color):
+        """Align each marker with its name and measurements in the side panel."""
+        panel.text(
+            0.05,
+            y,
+            label,
+            ha="center",
+            va="center",
+            weight="bold",
+            color="white" if color == LAMP else INK,
+            fontsize=9,
+            bbox=dict(boxstyle="circle,pad=0.36", fc=color, ec="none"),
+        )
+        panel.text(0.11, y, name.replace("_", " ").capitalize(), color=INK, va="center")
+        panel.text(0.96, y, values, color=MUTED, va="center", ha="right", fontsize=9)
+
+    panel.text(0.01, 0.94, "Furniture", color=INK, weight="bold", fontsize=13)
+    panel.text(0.96, 0.94, "W × D × H   (in)", color=MUTED, ha="right", fontsize=9)
+
+    for index, name in enumerate(sorted(furniture_ids, key=furniture_ids.get)):
+        dimensions = " × ".join(f"{length:g}" for length in room.furniture[name].size)
+        row(
+            0.87 - index * 0.066,
+            str(furniture_ids[name]),
+            name,
+            dimensions,
+            COLORS[name],
+        )
+
+    panel.axhline(0.35, color="#D3DFE5")
+    panel.text(0.01, 0.29, "Lamp targets", color=INK, weight="bold", fontsize=13)
+    panel.text(0.96, 0.29, "X, Y, Z   (in)", color=MUTED, ha="right", fontsize=9)
+
+    for index, name in enumerate(room.lamps):
+        letter = LAMP_LABELS[name]
+        coordinates = ", ".join(f"{value:g}" for value in room.lamps[name])
+        row(0.21 - index * 0.072, letter, name, coordinates, LAMP)
+
+
+def create_viewer(config, initial_view="3d", interactive=True):
+    """Build both views once so switching to the plan preserves the 3D rotation."""
+    room = build_room(config)
+    furniture_ids = {name: item["id"] for name, item in config["furniture"].items()}
+
+    fig = plt.figure(figsize=(12, 7.6), facecolor=PAPER)
+    fig.canvas.manager.set_window_title("Gesture Lighting")
+    fig.text(
+        0.05,
+        0.93,
+        "GESTURE LIGHTING    /    ROOM GEOMETRY",
+        color=MUTED,
+        fontsize=9,
+        weight="bold",
+    )
+    title = fig.text(0.05, 0.866, "", color=INK, fontsize=21, weight="bold")
+    if interactive:
+        footer = (
+            "1   3D view      /      2   Floor plan      /      Drag to rotate in 3D"
+        )
+    elif initial_view == "plan":
+        footer = "Grid spacing   12 in     /     Origin   upper right"
+    else:
+        footer = "Orthographic projection     /     Measurements in inches"
+
+    if config.get("estimates"):
+        footer += "     /     Includes estimated dimensions"
+
+    fig.text(0.05, 0.035, footer, color=MUTED, fontsize=10)
+
+    scene = fig.add_axes(
+        [0.01, 0.075, 0.66, 0.80], projection="3d", computed_zorder=False
+    )
+    plan = fig.add_axes([0.06, 0.12, 0.56, 0.675])
+    draw_room(scene, room)
+    draw_plan(plan, room)
+    draw_key(fig, room, furniture_ids)
+
+    for ax in (scene, plan):
+        ax.set_facecolor(PAPER)
+        ax.tick_params(labelsize=8, colors=MUTED)
+        draw_markers(ax, room, furniture_ids, is_3d=ax is scene)
+
+    def show_view(view):
+        """Only the visible axes should respond to mouse navigation."""
+        scene.set_visible(view == "3d")
+        plan.set_visible(view == "plan")
+        title.set_text("Room in 3D" if view == "3d" else "Floor plan")
+
+    def on_key(event):
+        """Switch views without changing the underlying geometry."""
+        if event.key in ("1", "2"):
+            show_view("3d" if event.key == "1" else "plan")
+            fig.canvas.draw_idle()
+
+    fig.canvas.mpl_connect("key_press_event", on_key)
+    show_view(initial_view)
+    return fig
+
+
+def main():
+    """Open the interactive viewer or export the selected view as an image."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--example", action="store_true", help="Use the synthetic room")
+    parser.add_argument("--view", choices=["3d", "plan"], default="3d")
+    parser.add_argument(
+        "--save", type=Path, help="Write an image instead of opening a window"
+    )
+    args = parser.parse_args()
+
+    path, config = load_config(args.example)
+    print(f"Viewing {path.relative_to(CONFIG.parent)}")
+    figure = create_viewer(config, args.view, interactive=args.save is None)
+
+    if args.save:
+        figure.savefig(args.save, dpi=160)
+        plt.close(figure)
+    else:
+        plt.show()
+
+
+if __name__ == "__main__":
+    main()

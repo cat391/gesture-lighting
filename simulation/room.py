@@ -239,17 +239,23 @@ def build_room(config):
     return room
 
 
+def load_config(example=False):
+    """Use the same room file for the geometry report and both visualizations."""
+    config_path = CONFIG / "room.json"
+    if example or not config_path.exists():
+        config_path = CONFIG / "examples" / "room.json"
+
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    return config_path, config
+
+
 def main():
     """Load the selected room and print its floor outline, furniture bounds, and lamp positions."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--example", action="store_true", help="Use the synthetic room")
     args = parser.parse_args()
 
-    config_path = CONFIG / "room.json"
-    if args.example or not config_path.exists():
-        config_path = CONFIG / "examples" / "room.json"
-
-    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config_path, config = load_config(args.example)
     room = build_room(config)
 
     print(

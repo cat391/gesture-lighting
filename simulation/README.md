@@ -60,3 +60,30 @@ For a wider entrance, supply `room.recess_start_y` and
 wall to the bed wall. An optional top-level `estimates` object can supply
 these same keys and `desk_chair_width` or `desk_chair_depth` when measured
 values are null. Measurements take precedence.
+
+## Explore the bedroom
+
+From the repository root, open the viewer with the project's Python interpreter.
+
+```sh
+.venv/bin/python simulation/visualize.py
+```
+
+Drag with the left mouse button to rotate. Press **2** for the floor plan
+and **1** to return to the same 3D angle.
+Add `--example` to use the synthetic room.
+
+The floor plan uses a 12-inch grid. Its origin is the upper-right corner.
+Furniture numbers match the IDs in the room file. Orange letters mark lamp
+targets, with their XYZ coordinates listed in inches. The 3D plot uses an
+orthographic projection so distant objects retain their scale. Labels stay
+visible through obstacles and can overlap from some angles. Use the plan
+to check positions. These drawings do not model camera visibility.
+
+To export a static picture, pass a filename to `--save`. The local config
+directory is ignored by Git. Exports of your own room include its dimensions.
+
+```sh
+.venv/bin/python simulation/visualize.py --view plan --save simulation/config/plan.png
+.venv/bin/python simulation/visualize.py --view 3d --save simulation/config/room.png
+```
