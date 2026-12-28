@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from anatomy import Torso
+from anatomy import ARM_SEGMENTS, Torso, head_geometry
 from kinematics import torso_axes
 
 
@@ -24,13 +24,6 @@ def chair_surfaces(room, pose):
     edge = np.array([back - radius * left, back + radius * left])
     top = edge + (chair.upper[2] - center[2]) * up
     return center, seat, np.vstack([edge, top[::-1]])
-
-
-def head_geometry(pose):
-    """Estimate a round head from shoulder-to-crown height, following the spine."""
-    height = pose.body.standing_height - pose.body.standing_shoulder_height
-    center = pose.shoulder_center + pose.axes[2] * (height * 0.65)
-    return center, height * 0.35
 
 
 def _fan(vertices):
@@ -157,9 +150,7 @@ def build_obstacles(room, gesture):
     # The three radii in inches are estimates. Use the thinnest cylinder
     # from the wrist to the extended fingertip.
     for side, arm in zip(("left", "right"), gesture.skeleton.arm_points):
-        for i, (part, radius) in enumerate(
-            (("Upper arm", 1.65), ("Forearm", 1.25), ("Hand", 0.65))
-        ):
+        for i, (part, radius) in enumerate(ARM_SEGMENTS):
             limb = _cylinder(arm[i], arm[i + 1], radius)
             if side == gesture.side:
                 add(part, limb, i)

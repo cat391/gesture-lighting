@@ -3,7 +3,7 @@
 import numpy as np
 from matplotlib.collections import PolyCollection
 
-from occlusion import head_geometry
+from anatomy import head_geometry
 from visibility import END_ON_DEG, LANDMARKS, VISIBLE
 from visualize import INK, MUTED
 

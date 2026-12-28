@@ -1,6 +1,7 @@
 """Exercise the interactive skeleton and lamp controls without opening a window."""
 
 import json
+from dataclasses import replace
 
 import matplotlib
 
@@ -11,6 +12,7 @@ from matplotlib.backend_bases import KeyEvent, MouseEvent
 import numpy as np
 import pytest
 
+from anatomy import DEFAULT_LIMITS
 from placement import load_camera_settings, place_cameras
 from pointing import point_at, UnreachableTarget
 from pose_view import create_pose_viewer, Selection
@@ -130,7 +132,8 @@ def test_overshoot_keeps_both_arms_at_rest():
     pose = generator.generate("standing")[0]
     lamp = np.array(pose.skeleton().right.shoulder) + [0, 0, 8]
     generator.room.lamps["standing"] = lamp
-    figure = create_pose_viewer(generator, interactive=False)
+    straight = replace(DEFAULT_LIMITS, elbow_flexion=0)
+    figure = create_pose_viewer(generator, interactive=False, limits=straight)
     try:
         panel, scene = figure.axes
         assert not any(line.get_label() == "Pointing ray" for line in scene.lines)
@@ -179,7 +182,8 @@ def test_camera_view_does_not_score_an_unreachable_pose():
     """An invalid reach must never score the resting arm as a successful point."""
     generator = PoseGenerator(*load_environment(example=True))
     pose = generator.generate("standing")[0]
-    generator.room.lamps["standing"] = np.add(pose.skeleton().right.shoulder, [0, 0, 8])
+    # The shoulder midpoint stays too close even after pivoting and bending.
+    generator.room.lamps["standing"] = np.array(pose.shoulder_center)
     pair = place_cameras(generator.room, "corner", load_camera_settings(example=True))
     figure = create_pose_viewer(generator, pair, cameras=True)
     try:
@@ -192,5 +196,24 @@ def test_camera_view_does_not_score_an_unreachable_pose():
         assert len(inspection.child_axes) == 2
         click(figure, "C  Standing")
         assert not inspection.child_axes
+    finally:
+        plt.close(figure)
+
+
+def test_compare_elbow_modes_on_same_sample():
+    """A bent reach should disappear and come back without advancing the seed."""
+    generator = PoseGenerator(*load_environment(example=True))
+    pose = generator.generate("standing")[0]
+    target = pose.skeleton().right.shoulder + pose.axes[0] * 20
+    generator.room.lamps["standing"] = target
+    figure = create_pose_viewer(generator)
+    try:
+        panel, scene = figure.axes
+        before = landmarks(scene, "right arm")
+        press(figure, "b")
+        assert any("UNREACHABLE" in text.get_text() for text in panel.texts)
+        press(figure, "b")
+        assert any("Elbow" in text.get_text() for text in panel.texts)
+        np.testing.assert_allclose(landmarks(scene, "right arm"), before)
     finally:
         plt.close(figure)

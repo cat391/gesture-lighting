@@ -1,9 +1,13 @@
-"""Adjustable simulation limits for straight-arm pointing from a sampled pose."""
+"""Adjustable simulation limits for pointing from a sampled pose."""
 
 from dataclasses import dataclass, fields, replace
 from math import atan2, degrees, pi, sqrt
 
 import numpy as np
+
+
+# Estimated radii in inches, shared with the camera obstruction mesh.
+ARM_SEGMENTS = (("Upper arm", 1.65), ("Forearm", 1.25), ("Hand", 0.65))
 
 
 @dataclass(frozen=True)
@@ -18,12 +22,20 @@ class MovementLimits:
     cross_body: float = 45
     outward: float = 85
     elevation: float = 80
+    # Provisional movement limits for pointing. Zero flexion restores the
+    # original straight-arm experiment for a matched comparison.
+    elbow_flexion: float = 135
+    arm_twist: float = 105
 
     def __post_init__(self):
         """Keep impossible settings out of the turn search."""
         for field in fields(self):
             limit = getattr(self, field.name)
-            maximum = 180 if field.name == "chair_swivel" else 90
+            maximum = (
+                180
+                if field.name in ("chair_swivel", "elbow_flexion", "arm_twist")
+                else 90
+            )
             if not 0 <= limit <= maximum:
                 raise ValueError(
                     f"{field.name} must be between 0 and {maximum} degrees"
@@ -115,14 +127,47 @@ class Torso:
         return np.any(inside & (up <= 0) & (up >= -self.length))
 
 
-def obstruction(pose, arm, room):
-    """Screen the extended arm, including the spaces between its landmarks."""
-    # The elbow and wrist lie along the same segment for a straight reach.
-    # Check at quarter-inch intervals so a desk edge between joints counts.
-    count = int(np.ceil(pose.body.fingertip_reach * 4)) + 1
-    points = np.linspace(arm.shoulder, arm.index_tip, count)
+def head_geometry(pose):
+    """Estimate a round head from shoulder-to-crown height, following the spine."""
+    height = pose.body.standing_height - pose.body.standing_shoulder_height
+    center = pose.shoulder_center + pose.axes[2] * (height * 0.65)
+    return center, height * 0.35
+
+
+def _touches_segment(points, start, end, radius):
+    """Project onto a finite body segment to catch a crossing between joints."""
+    axis = np.subtract(end, start)
+    fraction = np.clip((points - start) @ axis / (axis @ axis), 0, 1)
+    nearest = start + fraction[:, None] * axis
+    return np.any(np.sum((points - nearest) ** 2, axis=1) < radius**2)
+
+
+def obstruction(pose, arm, room, other=None):
+    """Follow the actual limb through the elbow at quarter-inch intervals."""
+    # A straight shoulder-to-tip shortcut can miss an elbow or pass through
+    # furniture the bent arm actually clears. Sample each bone separately.
+    segments = []
+    radii = []
+    for start, end, (_, radius) in zip(arm.points, arm.points[1:], ARM_SEGMENTS):
+        count = int(np.ceil(np.linalg.norm(end - start) * 4)) + 1
+        segments.append(np.linspace(start, end, count))
+        radii.append(np.full(count, radius))
+    points = np.vstack(segments)
+    thickness = np.concatenate(radii)
     if Torso.from_body(pose.body).intersects_arm(pose, points):
         return "Arm crosses torso"
+
+    head, radius = head_geometry(pose)
+    if np.any(np.sum((points - head) ** 2, axis=1) < radius**2):
+        return "Arm crosses head"
+    if _touches_segment(points, pose.shoulder_center, head, radius * 0.5):
+        return "Arm crosses neck"
+    if other is not None:
+        for start, end, (_, radius) in zip(
+            other.points, other.points[1:], ARM_SEGMENTS
+        ):
+            if _touches_segment(points, start, end, thickness + radius):
+                return "Arms cross"
 
     if room is None:
         return None
@@ -132,7 +177,13 @@ def obstruction(pose, arm, room):
         # the seat. Treating it as solid would reject every desk gesture.
         if name == "desk_chair" and pose.scenario == "desk":
             continue
-        if np.any(np.all((points > box.origin) & (points < box.upper), axis=1)):
+        if name == "bed":
+            # An elbow just above the mattress can still sink into it. Keep
+            # the modeled arm clear of the edge as it reaches over the side.
+            nearest = np.clip(points, box.origin, box.upper)
+            if np.any(np.sum((points - nearest) ** 2, axis=1) < thickness**2):
+                return "Arm intersects bed"
+        elif np.any(np.all((points > box.origin) & (points < box.upper), axis=1)):
             return "Arm intersects " + name.replace("_", " ")
 
     if not all(room.contains(point) for point in points):

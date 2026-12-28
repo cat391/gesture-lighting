@@ -32,6 +32,7 @@ class Trial:
     report: StereoVisibility | None
     reason: str = ""
     error_in: float | None = None
+    elbow_deg: float | None = None
 
     @property
     def reachable(self):
@@ -128,7 +129,15 @@ def evaluate(room, pair, pose, seed, lamp, side, limits):
     error = stereo_error(pair, report, gesture.arm.points)
     if error is not None and (not np.isfinite(error) or error > 1e-7):
         raise ValueError(f"Stereo error of {error:g} inches for {sample}")
-    return Trial(pose.scenario, seed, lamp, side, report, error_in=error)
+    return Trial(
+        pose.scenario,
+        seed,
+        lamp,
+        side,
+        report,
+        error_in=error,
+        elbow_deg=gesture.angles.elbow_deg,
+    )
 
 
 def validate_poses(generator, pair, *, count=100, seed=0, limits=DEFAULT_LIMITS):
@@ -166,7 +175,16 @@ def all_trials(groups):
 
 def write_csv(path, trials):
     """Leave camera data blank for unreachable gestures. No image was tested."""
-    fields = ["scenario", "seed", "lamp", "arm", "outcome", "reason", "max_error_in"]
+    fields = [
+        "scenario",
+        "seed",
+        "lamp",
+        "arm",
+        "outcome",
+        "reason",
+        "max_error_in",
+        "elbow_deg",
+    ]
     for lens in SIDES:
         fields.extend(f"{lens}_{name.lower()}" for name in LANDMARKS)
         fields.extend([f"{lens}_forearm_px", f"{lens}_angle_deg"])
@@ -183,6 +201,7 @@ def write_csv(path, trials):
                 trial.outcome,
                 trial.reason,
                 trial.error_in,
+                trial.elbow_deg,
             ]
             if trial.reachable:
                 for view in (trial.report.left, trial.report.right):
@@ -215,6 +234,10 @@ def print_summary(groups, trials):
     if reachable:
         print(f"Visible among reachable arms   {visible / reachable:.1%}")
     print(f"End-on warnings among visible arms   {sum(t.end_on for t in trials):,}")
+    bent = [t for t in trials if t.elbow_deg]
+    print(
+        f"Bent-arm reaches   {len(bent):,}   /   Visible   {sum(t.visible for t in bent):,}"
+    )
     errors = [t.error_in for t in trials if t.error_in is not None]
     if errors:
         print(f"Maximum ideal stereo error   {max(errors):.3g} in")
@@ -240,6 +263,12 @@ def main():
         default=DEFAULT_MOUNT,
         help="Choose the dresser or the original closet corner",
     )
+    parser.add_argument(
+        "--max-elbow",
+        type=float,
+        default=DEFAULT_LIMITS.elbow_flexion,
+        help="Maximum pointing elbow bend in degrees, 0 for straight arms only",
+    )
     args = parser.parse_args()
 
     try:
@@ -247,7 +276,9 @@ def main():
         pair = place_cameras(
             generator.room, args.mount, load_camera_settings(args.example)
         )
-        limits = replace(DEFAULT_LIMITS, chair_swivel=args.chair_swivel)
+        limits = replace(
+            DEFAULT_LIMITS, chair_swivel=args.chair_swivel, elbow_flexion=args.max_elbow
+        )
         groups = validate_poses(
             generator, pair, count=args.count, seed=args.seed, limits=limits
         )
@@ -259,6 +290,7 @@ def main():
         "Camera mount   "
         + ("Dresser corner" if args.mount == "dresser" else "Closet corner")
     )
+    print(f"Elbow limit   {limits.elbow_flexion:g}°")
     print_summary(groups, trials)
     if args.csv:
         write_csv(args.csv, trials)

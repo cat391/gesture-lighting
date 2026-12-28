@@ -1,4 +1,4 @@
-"""Aim a straight arm using a bounded body turn and a shoulder-relative reach."""
+"""Aim either arm with a bounded body turn and optional elbow flexion."""
 
 import argparse
 from dataclasses import dataclass, replace
@@ -7,6 +7,7 @@ from math import atan2, degrees, hypot
 import numpy as np
 
 from anatomy import DEFAULT_LIMITS, obstruction, turn_candidates
+from bent_reach import bent_angles
 from kinematics import ArmAngles
 from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
 from poses import Pose, PoseGenerator, SCENARIOS
@@ -35,6 +36,11 @@ class PointingGesture:
         return self.skeleton.left if self.side == "left" else self.skeleton.right
 
     @property
+    def resting_arm(self):
+        """The opposite arm rotates with the torso, even when it stays down."""
+        return self.skeleton.right if self.side == "left" else self.skeleton.left
+
+    @property
     def direction(self):
         """Recover a unit pointing direction using only the elbow and wrist."""
         forearm = np.subtract(self.arm.wrist, self.arm.elbow)
@@ -57,7 +63,7 @@ class PointingGesture:
 
 
 class UnreachableTarget(ValueError):
-    """No permitted turn gives a clear, straight reach from this sample."""
+    """No permitted turn and arm position give a clear reach from this sample."""
 
 
 def _validate_target(target, side):
@@ -116,6 +122,25 @@ def ideal_point_at(pose: Pose, target: Point, side: str) -> PointingGesture:
     return _gesture(pose, target, side, angles)
 
 
+def _resting_obstruction(gesture, room):
+    """Test the final posture, including the arm resting on the other side."""
+    other = gesture.resting_arm
+    pose = gesture.pose
+    if room is not None:
+        if not all(room.contains(point) for point in other.points):
+            return "Resting arm outside room"
+        if pose.scenario in ("lying", "upright"):
+            if np.any(other.points[:, 2] < room.furniture["bed"].upper[2]):
+                return "Resting arm below mattress"
+    return None
+
+
+def _pointing_obstruction(gesture, room):
+    """Follow the raised arm through the room and past the resting arm."""
+    other = gesture.resting_arm
+    return obstruction(gesture.pose, gesture.arm, room, other)
+
+
 def point_at(
     pose: Pose, target: Point, side: str, *, room=None, limits=DEFAULT_LIMITS
 ) -> PointingGesture:
@@ -125,6 +150,7 @@ def point_at(
     # for the common case where the person can point without turning.
     initial = _aim(pose, target, side)
     reason = "Outside shoulder range"
+    nearby = []
 
     for candidate in turn_candidates(pose, target, limits):
         try:
@@ -134,6 +160,11 @@ def point_at(
         except ValueError:
             # A different turn can move the shoulder onto a very close target.
             continue
+
+        # Preserve the straight-arm model for distant lamps. For targets
+        # within one and a half arm lengths, keep this turn as a fallback.
+        if limits.elbow_flexion and distance <= 1.5 * pose.body.fingertip_reach:
+            nearby.append(candidate)
 
         if not -limits.cross_body <= angles.outward_deg <= limits.outward:
             continue
@@ -145,23 +176,30 @@ def point_at(
 
         pivot = candidate.yaw_deg - pose.yaw_deg
         gesture = _gesture(candidate, target, side, angles, pivot)
-        blocked = obstruction(candidate, gesture.arm, room)
-        if blocked:
-            reason = blocked
-            continue
+        blocked = _resting_obstruction(gesture, room) or _pointing_obstruction(
+            gesture, room
+        )
+        if not blocked:
+            return gesture
+        reason = blocked
 
-        if room is not None:
-            # The unselected arm also moves when the shoulders rotate.
-            other = gesture.skeleton.right if side == "left" else gesture.skeleton.left
-            if not all(room.contains(point) for point in other.points):
-                reason = "Resting arm outside room"
-                continue
-            if pose.scenario in ("lying", "upright"):
-                bed = room.furniture["bed"]
-                if np.any(other.points[:, 2] < bed.upper[2]):
-                    reason = "Resting arm below mattress"
-                    continue
-        return gesture
+    # Try bending only after every straight reach has failed. This keeps
+    # the user's preference for pointing with the entire arm whenever possible.
+    if nearby:
+        reason = "No clear reach within joint limits"
+    for candidate in nearby:
+        pivot = candidate.yaw_deg - pose.yaw_deg
+        for angles in bent_angles(candidate, target, side, limits):
+            gesture = _gesture(candidate, target, side, angles, pivot)
+            # Changing the pointing elbow cannot move the resting arm.
+            resting_issue = _resting_obstruction(gesture, room)
+            if resting_issue:
+                reason = resting_issue
+                break
+            blocked = _pointing_obstruction(gesture, room)
+            if not blocked:
+                return gesture
+            reason = blocked
 
     raise UnreachableTarget(reason)
 
@@ -196,10 +234,18 @@ def main():
         default=DEFAULT_MOUNT,
         help="Choose the dresser or the original closet corner",
     )
+    parser.add_argument(
+        "--max-elbow",
+        type=float,
+        default=DEFAULT_LIMITS.elbow_flexion,
+        help="Maximum pointing elbow bend in degrees, 0 for straight arms only",
+    )
     args = parser.parse_args()
 
     try:
-        limits = replace(DEFAULT_LIMITS, chair_swivel=args.chair_swivel)
+        limits = replace(
+            DEFAULT_LIMITS, chair_swivel=args.chair_swivel, elbow_flexion=args.max_elbow
+        )
     except ValueError as error:
         parser.error(str(error))
 
@@ -221,7 +267,7 @@ def main():
     sides = [args.arm] if args.arm else SIDES
 
     print(
-        "Scenario   Lamp       Arm     Outward°   Elevation°   Beyond tip (in)    Pivot°   Twist°"
+        "Scenario   Lamp       Arm     Outward°   Elevation°   Beyond tip (in)    Pivot°   Twist°   Elbow°"
     )
     for scenario in scenarios:
         try:
@@ -245,7 +291,7 @@ def main():
                 print(
                     f"{scenario:<10} {lamp:<10} {side:<6}"
                     f"{angles.outward_deg:9.1f} {angles.elevation_deg:12.1f}"
-                    f"{gesture.beyond_tip_in:17.1f} {gesture.pivot_deg:9.1f} {gesture.pose.twist_deg:8.1f}"
+                    f"{gesture.beyond_tip_in:17.1f} {gesture.pivot_deg:9.1f} {gesture.pose.twist_deg:8.1f} {angles.elbow_deg:8.1f}"
                 )
                 if args.landmarks:
                     print("    Shoulder, elbow, wrist, index tip in room XYZ")

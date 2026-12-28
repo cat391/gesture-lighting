@@ -54,7 +54,7 @@ def draw_results(groups, generator, pair, limits, *, interactive=True, mount=Non
     label(
         0.956,
         0.94,
-        f"Samples {first}–{last}    /    Chair swivel ±{limits.chair_swivel:g}°",
+        f"Samples {first}–{last}   /   Chair ±{limits.chair_swivel:g}°   /   Elbow up to {limits.elbow_flexion:g}°",
         11,
         MUTED,
         align="right",

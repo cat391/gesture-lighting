@@ -3,6 +3,7 @@
 Run .venv/bin/python simulation/pose_view.py from the project root.
 Click the controls or press 1–5 for poses, Tab for the other arm, Space
 for rest, T for the next lamp and [ or ] for a different sample.
+Press B to compare a bent elbow with a straight reach on the same sample.
 Press V to switch between the room and the two camera projections.
 """
 
@@ -15,9 +16,9 @@ from matplotlib.patches import FancyBboxPatch
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
 
-from anatomy import DEFAULT_LIMITS, Torso
+from anatomy import DEFAULT_LIMITS, Torso, head_geometry
 from closet_view import draw_closet
-from occlusion import build_obstacles, chair_surfaces, head_geometry
+from occlusion import build_obstacles, chair_surfaces
 from visibility import assess_visibility
 from visibility_view import draw_visibility
 from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
@@ -255,7 +256,7 @@ def draw_panel(panel, selection, generator, gesture, blocked):
             panel.text(x, 0.12, value, fontsize=15, color=INK, weight="bold")
         pivot = "Chair" if selection.scenario == "desk" else "Pivot"
         twist = "Roll" if selection.scenario == "lying" else "Twist"
-        message = f"{pivot}  {gesture.pivot_deg:+.0f}°       {twist}  {gesture.pose.twist_deg:+.0f}°"
+        message = f"{pivot} {gesture.pivot_deg:+.0f}°     {twist} {gesture.pose.twist_deg:+.0f}°     Elbow {gesture.angles.elbow_deg:.0f}°"
     elif blocked:
         heading(0.16, "UNREACHABLE FROM THIS POSE")
         message = blocked
@@ -315,7 +316,11 @@ def create_pose_viewer(
     if pair:
         draw_cameras(scene, pair, True)
     scene.tick_params(colors=MUTED, labelsize=8)
-    scene.set_box_aspect([*room.floor[:, :2].max(axis=0), room.height], zoom=1.09)
+    scene.set_box_aspect([*room.floor[:, :2].max(axis=0), room.height], zoom=1.0)
+    if selection.scenario in ("lying", "upright"):
+        # Start above the foot of the bed so the elbow and the nearby lamp
+        # are easy to distinguish. Subsequent changes keep the user's view.
+        scene.view_init(elev=51, azim=104)
 
     switch = None
     if interactive and pair:
@@ -347,6 +352,9 @@ def create_pose_viewer(
     # so a second pose never leaves behind an old arm, label or ray.
     overlay = []
     buttons = []
+
+    # Keep the starting pose fixed when comparing the two movement models.
+    bend_limit = limits.elbow_flexion or DEFAULT_LIMITS.elbow_flexion
 
     def update(candidate):
         """Keep the last valid drawing when a scenario is unavailable."""
@@ -400,9 +408,13 @@ def create_pose_viewer(
             draw_visibility(inspection, pair, gesture, report, mesh, blocked)
         if inspection is not None:
             inspection.set_visible(cameras)
-        instructions.set_text(
+        hints = (
             footer.replace("Drag to rotate", "Simulated crops") if cameras else footer
         )
+        if interactive:
+            mode = "Bend allowed" if limits.elbow_flexion else "Straight only"
+            hints += f"     /     B   {mode}"
+        instructions.set_text(hints)
         for artist in overlay:
             artist.remove()
         fixed = set(scene.get_children())
@@ -439,6 +451,7 @@ def create_pose_viewer(
 
     def on_key(event):
         """Use the same selection updates for keyboard and panel controls."""
+        nonlocal limits
         changes = {str(i): {"scenario": name} for i, name in enumerate(POSE_NAMES, 1)}
         changes.update(
             {
@@ -457,6 +470,10 @@ def create_pose_viewer(
         )
         if event.key == "v" and pair:
             toggle_cameras()
+        elif event.key == "b":
+            maximum = 0 if limits.elbow_flexion else bend_limit
+            limits = replace(limits, elbow_flexion=maximum)
+            update(selection)
         elif event.key in changes:
             update(replace(selection, **changes[event.key]))
 
@@ -495,6 +512,12 @@ def main():
         default=DEFAULT_MOUNT,
         help="Choose the dresser or the original closet corner",
     )
+    parser.add_argument(
+        "--max-elbow",
+        type=float,
+        default=DEFAULT_LIMITS.elbow_flexion,
+        help="Maximum pointing elbow bend in degrees, 0 for straight arms only",
+    )
     args = parser.parse_args()
 
     try:
@@ -515,7 +538,11 @@ def main():
             pair,
             selection,
             interactive=args.save is None,
-            limits=replace(DEFAULT_LIMITS, chair_swivel=args.chair_swivel),
+            limits=replace(
+                DEFAULT_LIMITS,
+                chair_swivel=args.chair_swivel,
+                elbow_flexion=args.max_elbow,
+            ),
             cameras=args.cameras,
         )
     except ValueError as error:
