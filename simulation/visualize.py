@@ -10,6 +10,7 @@ from matplotlib.patches import Polygon, Rectangle
 from matplotlib.ticker import MultipleLocator
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
+from field_view import CoverageOverlay
 from closet_view import draw_cable, draw_closet, draw_detail
 from placement import WALLS, load_camera_settings, place_cameras
 from room import CONFIG, build_room, load_config
@@ -283,11 +284,20 @@ def draw_key(fig, room, furniture_ids):
 
 
 def create_viewer(
-    config, initial_view="3d", interactive=True, wall=None, settings=None
+    config,
+    initial_view="3d",
+    interactive=True,
+    wall=None,
+    settings=None,
+    show_fov=False,
+    slice_height=40,
 ):
     """Build both views once so switching to the plan preserves the 3D rotation."""
     if initial_view == "detail":
         wall = "corner"
+
+    if show_fov and (not wall or initial_view == "detail"):
+        raise ValueError("Field of view needs a camera pair in the room or plan view")
 
     room = build_room(config)
     furniture_ids = {name: item["id"] for name, item in config["furniture"].items()}
@@ -329,7 +339,7 @@ def create_viewer(
         0.97, 0.93, summary, ha="right", fontsize=9, weight="bold", color="#006D68"
     )
     if interactive:
-        footer = "1   3D view      /      2   Floor plan      /      3   Toggle all walls      /      Drag to rotate in 3D"
+        footer = "1   3D view    /    2   Floor plan    /    3   All walls    /    Drag to rotate"
     elif initial_view == "plan":
         footer = "Grid spacing   12 in     /     Origin   upper right"
     else:
@@ -345,9 +355,19 @@ def create_viewer(
         footer = "Teal   Stereo bar     /     Pink   Cable on solid wall     /     Camera housings and bracket illustrative"
 
     if config.get("estimates"):
-        footer += "     /     Includes estimated dimensions"
+        footer += "    /    Estimated dimensions"
 
-    fig.text(0.05, 0.035, footer, color=MUTED, fontsize=10)
+    if interactive and pair:
+        footer += "    /    5   Field of view"
+
+    instructions = fig.text(0.05, 0.035, footer, color=MUTED, fontsize=10)
+    coverage_hint = "Blue and orange   Image boundaries     /     Green   Shared slice"
+    if initial_view == "plan":
+        coverage_hint = (
+            "Grid spacing   12 in    /    Furniture outlines show location only"
+        )
+    if interactive:
+        coverage_hint = "1   3D    /    2   Plan    /    5   Hide coverage    /    [  ]   Lower or raise slice by 1 in"
 
     scene = fig.add_axes(
         [0.01, 0.075, 0.66, 0.80], projection="3d", computed_zorder=False
@@ -380,6 +400,29 @@ def create_viewer(
         )
         if pair:
             mount_artists.extend(draw_cameras(ax, pair, is_3d=ax is scene))
+
+    # Initialize on demand so room-only views incur no clipping work.
+    coverage = None
+
+    def coverage_visible():
+        """The summary and both overlays always share the same visibility."""
+        return coverage is not None and coverage.panel.get_visible()
+
+    def toggle_coverage():
+        """Compare one pair at a time, returning from the detail view if necessary."""
+        nonlocal coverage
+        if not status.get_visible():
+            toggle_walls()
+        if wall == "corner" and detail.get_visible():
+            show_view("3d")
+
+        enabled = not coverage_visible()
+        if coverage is None:
+            coverage = CoverageOverlay(scene, plan, room, pair, slice_height)
+
+        coverage.set_visible(enabled)
+        instructions.set_text(coverage_hint if enabled else footer)
+        show_view("3d" if scene.get_visible() else "plan")
 
     def toggle_walls():
         """Keep both views in sync without resetting the viewing angle."""
@@ -431,17 +474,30 @@ def create_viewer(
         """Only the visible axes should respond to mouse navigation."""
         scene.set_visible(view == "3d")
         plan.set_visible(view == "plan")
-        legend.set_visible(view != "detail")
+        legend.set_visible(view != "detail" and not coverage_visible())
         if wall == "corner":
             detail.set_visible(view == "detail")
             detail_key.set_visible(view == "detail")
 
         titles = {"3d": "Room in 3D", "plan": "Floor plan", "detail": "Corner mount"}
+        if coverage_visible():
+            titles.update({"3d": "Camera fields of view", "plan": "Stereo coverage"})
         title.set_text(titles[view])
 
     def on_key(event):
         """Switch views without changing the underlying geometry."""
-        if event.key in ("1", "2"):
+        # Comparing mounts or inspecting the bracket hides the current slice.
+        if coverage_visible() and (
+            event.key == "3" or (event.key == "4" and wall == "corner")
+        ):
+            toggle_coverage()
+
+        if event.key == "5" and pair:
+            toggle_coverage()
+        elif event.key in ("[", "]") and coverage_visible():
+            step = 1 if event.key == "]" else -1
+            coverage.set_height(np.clip(coverage.height + step, 0, room.height))
+        elif event.key in ("1", "2"):
             show_view("3d" if event.key == "1" else "plan")
         elif event.key == "3":
             if wall == "corner" and detail.get_visible():
@@ -457,6 +513,8 @@ def create_viewer(
 
     fig.canvas.mpl_connect("key_press_event", on_key)
     show_view(initial_view)
+    if show_fov:
+        toggle_coverage()
     return fig
 
 
@@ -477,6 +535,13 @@ def main():
         metavar="INCHES",
         help="Compare a different lens spacing at the same door overhang",
     )
+    parser.add_argument("--fov", action="store_true", help="Show camera fields of view")
+    parser.add_argument(
+        "--slice-height",
+        type=float,
+        metavar="INCHES",
+        help="Show coverage at this height above the floor",
+    )
     args = parser.parse_args()
 
     if args.corner_spacing is not None or args.view == "detail":
@@ -484,7 +549,18 @@ def main():
             parser.error("Corner settings require --wall corner")
         args.wall = "corner"
 
+    show_fov = args.fov or args.slice_height is not None
+    if show_fov and args.view == "detail":
+        parser.error("Choose the 3D room or plan for field of view")
+
     path, config = load_config(args.example)
+    if show_fov and not args.wall:
+        args.wall = "corner" if "closet" in config else "desk"
+
+    if args.slice_height is not None:
+        ceiling = config["room"]["approximate_ceiling_height"]
+        if not 0 <= args.slice_height <= ceiling:
+            parser.error(f"Slice height must be between 0 and {ceiling:g} inches")
     print(f"Viewing {path.relative_to(CONFIG.parent)}")
     settings = load_camera_settings(args.example) if args.wall or args.example else None
     if args.corner_spacing is not None:
@@ -496,6 +572,8 @@ def main():
         interactive=args.save is None,
         wall=args.wall,
         settings=settings,
+        show_fov=show_fov,
+        slice_height=40 if args.slice_height is None else args.slice_height,
     )
 
     if args.save:

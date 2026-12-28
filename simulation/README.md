@@ -152,3 +152,28 @@ changing the spacing also changes the horizontal viewing direction. The
 measurement labels refer to optical centers. The door trim, camera housings
 and support are illustrative. Door swing and mounting hardware clearance
 still need to be checked in the room.
+
+## Compare camera fields of view
+
+```sh
+.venv/bin/python simulation/visualize.py --wall corner --fov
+.venv/bin/python simulation/visualize.py --wall desk --view plan --slice-height 55
+```
+
+With a pair selected, press **5** to show or hide its coverage. Use **1** for
+the camera volumes and **2** for a horizontal slice through the room. Press
+**[** or **]** to lower or raise the slice by one inch. The starting height
+is 40 inches unless you specify `--slice-height`, which also enables coverage.
+Comparing mounts or switching to the corner close-up hides the overlay.
+
+Each camera's four image corners define rays into the room. Adjacent rays
+bound the viewing pyramid. The 3D view draws the blue and orange sides of
+those pyramids and the shared green slice. On the plan, green means both
+frames include the point, blue means left only, orange means right only
+and gray means neither. Furniture outlines and lamp markers locate objects
+on the plan regardless of their height.
+
+The percentage denominator is the entire room footprint, including furniture
+and the entrance. The calculation checks image boundaries alone. It does
+not test whether a wall, furniture or a person blocks the path to a lens.
+The area percentages cannot predict gesture recognition accuracy.
