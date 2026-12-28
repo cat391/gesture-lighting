@@ -5,6 +5,7 @@ Click the controls or press 1–5 for poses, Tab for the other arm, Space
 for rest, T for the next lamp and [ or ] for a different sample.
 Press B to compare a bent elbow with a straight reach on the same sample.
 Press V to switch between the room and the two camera projections.
+In camera view, press N to cycle through 0, 2, 5, 10 and 20 px of noise.
 """
 
 import argparse
@@ -18,6 +19,7 @@ import numpy as np
 
 from anatomy import DEFAULT_LIMITS, Torso, head_geometry
 from closet_view import draw_closet
+from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX, add_noise_arguments
 from occlusion import build_obstacles, chair_surfaces
 from visibility import assess_visibility
 from visibility_view import draw_visibility
@@ -282,6 +284,7 @@ def create_pose_viewer(
     interactive=True,
     limits=DEFAULT_LIMITS,
     cameras=False,
+    noise=LandmarkNoise(),
 ):
     """Keep the room and user's viewing angle intact while changing the pose."""
     if cameras and pair is None:
@@ -405,11 +408,22 @@ def create_pose_viewer(
         if cameras:
             if inspection is None:
                 inspection = fig.add_axes([0.045, 0.09, 0.6, 0.71])
-            draw_visibility(inspection, pair, gesture, report, mesh, blocked)
+            observations = None
+            if report:
+                observations = noise.observe(
+                    report,
+                    scenario=selection.scenario,
+                    sample=selection.seed,
+                    side=selection.side,
+                    lamp=selection.lamp,
+                )
+            draw_visibility(
+                inspection, pair, gesture, report, mesh, blocked, observations, noise
+            )
         if inspection is not None:
             inspection.set_visible(cameras)
         hints = (
-            footer.replace("Drag to rotate", "Simulated crops") if cameras else footer
+            footer.replace("Drag to rotate", "N   Cycle noise") if cameras else footer
         )
         if interactive:
             mode = "Bend allowed" if limits.elbow_flexion else "Straight only"
@@ -451,7 +465,7 @@ def create_pose_viewer(
 
     def on_key(event):
         """Use the same selection updates for keyboard and panel controls."""
-        nonlocal limits
+        nonlocal limits, noise
         changes = {str(i): {"scenario": name} for i, name in enumerate(POSE_NAMES, 1)}
         changes.update(
             {
@@ -470,6 +484,11 @@ def create_pose_viewer(
         )
         if event.key == "v" and pair:
             toggle_cameras()
+        elif event.key == "n" and cameras:
+            # Keep the pose and random draw fixed as the error grows.
+            level = next((px for px in NOISE_LEVELS_PX if px > noise.sigma_px), 0)
+            noise = replace(noise, sigma_px=level)
+            update(selection)
         elif event.key == "b":
             maximum = 0 if limits.elbow_flexion else bend_limit
             limits = replace(limits, elbow_flexion=maximum)
@@ -518,9 +537,11 @@ def main():
         default=DEFAULT_LIMITS.elbow_flexion,
         help="Maximum pointing elbow bend in degrees, 0 for straight arms only",
     )
+    add_noise_arguments(parser)
     args = parser.parse_args()
 
     try:
+        noise = LandmarkNoise(args.noise_px or 0, args.noise_seed)
         generator = PoseGenerator(*load_environment(args.example))
         pair = place_cameras(
             generator.room, args.mount, load_camera_settings(args.example)
@@ -543,7 +564,8 @@ def main():
                 chair_swivel=args.chair_swivel,
                 elbow_flexion=args.max_elbow,
             ),
-            cameras=args.cameras,
+            cameras=args.cameras or args.noise_px is not None,
+            noise=noise,
         )
     except ValueError as error:
         parser.error(str(error))

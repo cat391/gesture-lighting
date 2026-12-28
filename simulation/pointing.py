@@ -9,9 +9,9 @@ import numpy as np
 from anatomy import DEFAULT_LIMITS, obstruction, turn_candidates
 from bent_reach import bent_angles
 from kinematics import ArmAngles
+from landmark_noise import LandmarkNoise, add_noise_arguments
 from placement import DEFAULT_MOUNT, load_camera_settings, place_cameras
 from poses import Pose, PoseGenerator, SCENARIOS
-from triangulation import triangulate_landmarks
 from visibility import assess_visibility, LANDMARKS
 from skeleton import Arm, Point, Skeleton
 from zones import load_environment
@@ -205,9 +205,9 @@ def point_at(
     raise UnreachableTarget(reason)
 
 
-def print_reconstruction(pair, report):
+def print_reconstruction(pair, report, observations):
     """Show only measured pixels and the resulting room coordinates."""
-    result = triangulate_landmarks(pair, report)
+    result = observations.reconstruct(pair)
     print(
         "    Joint          Left (u, v)       Right (u, v)      Room XYZ (in)                   Residual L/R (px)"
     )
@@ -218,7 +218,7 @@ def print_reconstruction(pair, report):
             )
             continue
 
-        left, right = report.left.pixels[i], report.right.pixels[i]
+        left, right = observations.left[i], observations.right[i]
         x, y, z = result.points_in[i]
         left_error, right_error = result.reprojection_error_px[i]
         print(
@@ -269,9 +269,11 @@ def main():
         action="store_true",
         help="Recover room XYZ from the two camera views for each shared joint",
     )
+    add_noise_arguments(parser)
     args = parser.parse_args()
 
     try:
+        noise = LandmarkNoise(args.noise_px or 0, args.noise_seed)
         limits = replace(
             DEFAULT_LIMITS, chair_swivel=args.chair_swivel, elbow_flexion=args.max_elbow
         )
@@ -281,7 +283,8 @@ def main():
     room, body, experiment = load_environment(args.example)
     generator = PoseGenerator(room, body, experiment)
     pair = None
-    if args.visibility or args.reconstruct:
+    reconstruct = args.reconstruct or args.noise_px is not None
+    if args.visibility or reconstruct:
         try:
             pair = place_cameras(room, args.mount, load_camera_settings(args.example))
         except ValueError as error:
@@ -295,6 +298,10 @@ def main():
     lamps = [args.lamp] if args.lamp else room.lamps
     sides = [args.arm] if args.arm else SIDES
 
+    if noise.sigma_px:
+        print(
+            f"Landmark noise   σ = {noise.sigma_px:g} px per axis   /   Seed {noise.seed}"
+        )
     print(
         "Scenario   Lamp       Arm     Outward°   Elevation°   Beyond tip (in)    Pivot°   Twist°   Elbow°"
     )
@@ -328,8 +335,15 @@ def main():
                 if pair:
                     report = assess_visibility(room, pair, gesture)
                     print(f"    {report.summary}")
-                    if args.reconstruct:
-                        print_reconstruction(pair, report)
+                    if reconstruct:
+                        observations = noise.observe(
+                            report,
+                            scenario=scenario,
+                            sample=args.seed,
+                            side=side,
+                            lamp=lamp,
+                        )
+                        print_reconstruction(pair, report, observations)
                     if not args.visibility:
                         continue
                     for name, view in (("Left", report.left), ("Right", report.right)):

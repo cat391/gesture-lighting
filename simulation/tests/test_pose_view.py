@@ -217,3 +217,27 @@ def test_compare_elbow_modes_on_same_sample():
         np.testing.assert_allclose(landmarks(scene, "right arm"), before)
     finally:
         plt.close(figure)
+
+
+def test_noise_cycle_preserves_pose_and_restores_ideal_coordinates(viewer):
+    """Cycle through detector settings while holding the same gesture."""
+    figure, _ = viewer
+    press(figure, "v")
+    inspection = figure.axes[2]
+
+    def table():
+        return [text.get_text() for text in inspection.texts]
+
+    ideal = table()
+    original = inspection.child_axes[0].lines[0].get_xydata().copy()
+    for sigma in (2, 5, 10, 20):
+        press(figure, "n")
+        assert f"σ {sigma} px" in table()[-1]
+        assert table()[:-1] != ideal[:-1]
+        assert len(inspection.child_axes) == 2
+        np.testing.assert_array_equal(
+            inspection.child_axes[0].lines[0].get_xydata(), original
+        )
+
+    press(figure, "n")
+    assert table() == ideal

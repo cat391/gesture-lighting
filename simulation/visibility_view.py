@@ -4,7 +4,6 @@ import numpy as np
 from matplotlib.collections import PolyCollection
 
 from anatomy import head_geometry
-from triangulation import triangulate_landmarks
 from visibility import END_ON_DEG, LANDMARKS, VISIBLE
 from visualize import INK, MUTED
 
@@ -12,6 +11,7 @@ from visualize import INK, MUTED
 CLEAR = "#006D68"
 HIDDEN = "#AD3826"
 ARM = "#3056CC"
+DETECTION = "#CF510B"
 
 
 def _crop(camera, gesture):
@@ -30,7 +30,7 @@ def _crop(camera, gesture):
     return center, max(width * 1.3, height * 2.1, 140)
 
 
-def _draw_crop(ax, camera, center, width, mesh, view):
+def _draw_crop(ax, camera, center, width, mesh, view, measured):
     """Draw a schematic backdrop, then overlay even the hidden landmarks."""
     size = np.array([camera.width_px, camera.height_px])
     half = np.minimum(size, [width, width / 1.6]) / 2
@@ -81,8 +81,20 @@ def _draw_crop(ax, camera, center, width, mesh, view):
         elif status not in ("Out of frame", "Behind camera"):
             ax.plot(*point, "X", color=HIDDEN, mec="white", mew=1, ms=10, zorder=5)
 
+    if measured is not None:
+        # A short connector makes it possible to match each detection to
+        # its true joint even when the wrist and fingertip nearly overlap.
+        for true_pixel, estimate in zip(view.pixels, measured):
+            if np.isfinite(estimate).all():
+                ax.plot(
+                    *np.stack([true_pixel, estimate]).T, color=DETECTION, lw=1, zorder=5
+                )
+                ax.plot(
+                    *estimate, "o", mfc="none", mec=DETECTION, mew=1.7, ms=10, zorder=6
+                )
 
-def draw_visibility(panel, pair, gesture, report, mesh, blocked):
+
+def draw_visibility(panel, pair, gesture, report, mesh, blocked, observations, noise):
     """Present the selected arm in two sensor crops and a shared status table."""
     panel.clear()
     panel.set_axis_off()
@@ -111,6 +123,14 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked):
     cameras = (pair.left, pair.right)
     crops = [_crop(camera, gesture) for camera in cameras]
     width = max(span for _, span in crops)
+    measured = (observations.left, observations.right)
+    if noise.sigma_px:
+        # Allow room for displaced markers while keeping both lenses at
+        # the same scale. The sensor bounds still clip the displayed crop.
+        for (center, _), pixels in zip(crops, measured):
+            offsets = np.abs(pixels[np.isfinite(pixels).all(axis=1)] - center)
+            if len(offsets):
+                width = max(width, 2.2 * (offsets * [1, 1.6]).max())
     views = (report.left, report.right)
     for i, (camera, view) in enumerate(zip(cameras, views)):
         start = i * 0.52
@@ -123,7 +143,15 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked):
             weight="bold",
         )
         crop = panel.inset_axes([start, 0.53, 0.48, 0.4])
-        _draw_crop(crop, camera, crops[i][0], width, mesh, view)
+        _draw_crop(
+            crop,
+            camera,
+            crops[i][0],
+            width,
+            mesh,
+            view,
+            measured[i] if noise.sigma_px else None,
+        )
 
         span = "Forearm outside frame"
         if view.forearm_px is not None:
@@ -139,7 +167,7 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked):
             color=HIDDEN if view.foreshortened else MUTED,
         )
 
-    result = triangulate_landmarks(pair, report)
+    result = observations.reconstruct(pair)
     columns = (0, 0.215, 0.445, 0.675)
     for x, label in zip(
         columns, ("LANDMARK", "LEFT LENS", "RIGHT LENS", "ROOM XYZ  (in)")
@@ -175,10 +203,10 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked):
             weight="bold",
         )
 
-    panel.text(
-        0,
-        0.018,
-        f"XYZ uses both views. Red crosses mark hidden points. End-on means under {END_ON_DEG}° to the sightline.",
-        fontsize=9.5,
-        color=MUTED,
-    )
+    caption = f"Ideal pixels   /   Red crosses mark hidden joints. End-on means under {END_ON_DEG}° to the sightline."
+    if noise.sigma_px:
+        caption = (
+            f"σ {noise.sigma_px:g} px per axis   /   Noise seed {noise.seed}    "
+            "Blue = ideal    Orange = detections used for XYZ    Red × = hidden"
+        )
+    panel.text(0, 0.018, caption, fontsize=9.5, color=MUTED)
