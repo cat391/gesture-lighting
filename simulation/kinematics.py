@@ -66,6 +66,24 @@ def _build_arm(body, shoulder, forward, outward, up, angles):
     return Arm(tuple(shoulder), tuple(elbow), tuple(wrist), tuple(index_tip))
 
 
+def torso_axes(yaw_deg, lean_deg, tilt_deg=0):
+    """Return forward, left and up in room XYZ for both posing and aiming."""
+    if not all(isfinite(angle) for angle in (yaw_deg, lean_deg, tilt_deg)):
+        raise ValueError("Torso angles must be finite")
+
+    # These directions belong to the person. In the bedroom, X increases
+    # to the left on the floor plan and the desk wall is at Y = 0.
+    forward = np.array([0, -1, 0])
+    toward_left = np.array([1, 0, 0])
+    up = np.array([0, 0, 1])
+
+    forward, toward_left = _rotate_pair(forward, toward_left, yaw_deg)
+    up, forward = _rotate_pair(up, forward, lean_deg)
+    up, toward_left = _rotate_pair(up, toward_left, tilt_deg)
+
+    return forward, toward_left, up
+
+
 def forward_kinematics(
     body: BodyMeasurements,
     shoulder_center: Point = (0, 0, 0),
@@ -85,18 +103,8 @@ def forward_kinematics(
     center = np.asarray(shoulder_center, dtype=float)
     if center.shape != (3,) or not np.isfinite(center).all():
         raise ValueError("Shoulder center needs three finite coordinates")
-    if not all(isfinite(angle) for angle in (yaw_deg, lean_deg, tilt_deg)):
-        raise ValueError("Torso angles must be finite")
 
-    # These directions belong to the person. In the bedroom, X increases
-    # to the left on the floor plan and the desk wall is at Y = 0.
-    forward = np.array([0, -1, 0])
-    toward_left = np.array([1, 0, 0])
-    up = np.array([0, 0, 1])
-
-    forward, toward_left = _rotate_pair(forward, toward_left, yaw_deg)
-    up, forward = _rotate_pair(up, forward, lean_deg)
-    up, toward_left = _rotate_pair(up, toward_left, tilt_deg)
+    forward, toward_left, up = torso_axes(yaw_deg, lean_deg, tilt_deg)
 
     # Half the shoulder spacing on each side keeps the torso centered.
     # Mirroring the outward axis gives both arms the same angle controls.
