@@ -49,6 +49,26 @@ class Attempt:
         return "Correct" if self.decision.lamp == self.intended else "Wrong"
 
 
+def capture(room, pair, ideal, sample, lamp, aim):
+    """Project the physical arm once so every detector sees the same scene."""
+    pose, side = ideal.pose, ideal.side
+    try:
+        gesture = aim.apply(ideal, sample=sample, lamp=lamp, room=room)
+    except UnreachableTarget as error:
+        return Trial(pose.scenario, sample, lamp, side, None, str(error))
+
+    report = assess_visibility(room, pair, gesture)
+    return Trial(pose.scenario, sample, lamp, side, report)
+
+
+def unavailable(trial):
+    """Keep blocked motion and missing views separate from selector rejections."""
+    key = (trial.scenario, trial.seed, trial.side, trial.lamp)
+    if not trial.reachable:
+        return Attempt(*key, Decision(None, "Blocked offset", {}), trial.reason)
+    return Attempt(*key, Decision(None, "Missing view", {}), trial.outcome)
+
+
 def evaluate(room, pair, pose, sample, side, lamp, settings):
     """Generate a physical gesture, measure it, then let the selector see only the ray."""
     key = (pose.scenario, sample, side, lamp)
@@ -57,19 +77,12 @@ def evaluate(room, pair, pose, sample, side, lamp, settings):
     except UnreachableTarget as error:
         return Attempt(*key, Decision(None, "Unreachable", {}), str(error))
 
-    try:
-        gesture = settings.aim.apply(ideal, sample=sample, lamp=lamp, room=room)
-    except UnreachableTarget as error:
-        return Attempt(*key, Decision(None, "Blocked offset", {}), str(error))
-
-    report = assess_visibility(room, pair, gesture)
-    if not report.forearm_visible:
-        # Keep the same distinction between occlusion and framing as pose validation.
-        trial = Trial(pose.scenario, sample, lamp, side, report)
-        return Attempt(*key, Decision(None, "Missing view", {}), trial.outcome)
+    trial = capture(room, pair, ideal, sample, lamp, settings.aim)
+    if not trial.visible:
+        return unavailable(trial)
 
     pixels = settings.noise.observe(
-        report, scenario=pose.scenario, sample=sample, side=side, lamp=lamp
+        trial.report, scenario=pose.scenario, sample=sample, side=side, lamp=lamp
     )
     recovered = pixels.reconstruct(pair)
     ray = forearm_ray(recovered.points_in)

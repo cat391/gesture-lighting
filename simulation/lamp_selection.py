@@ -52,19 +52,31 @@ class SelectionRules:
                 continue
             angles[name] = float(angular_error_deg(direction, offset / distance))
 
+        return self.choose(angles)
+
+    def within_angle(self, best_deg):
+        """Apply the same inclusive cutoff to a single angle or a batch."""
+        return best_deg <= self.max_angle_deg + 1e-9
+
+    def clear_lead(self, gap_deg):
+        """Ties always abstain, even when the requested lead is zero."""
+        return (gap_deg > 1e-9) & (gap_deg >= self.min_gap_deg - 1e-9)
+
+    def choose(self, angles):
+        """Allow a threshold sweep to reuse the measured lamp angles."""
         if not angles:
             return Decision(None, "No lamp ahead", angles)
 
         ranked = sorted(angles, key=angles.get)
         best = ranked[0]
-        if angles[best] > self.max_angle_deg + 1e-9:
+        if not self.within_angle(angles[best]):
             return Decision(None, "Outside angle", angles)
 
         # Include the runner-up even when it sits just beyond the cutoff.
         # Equal scores always abstain, regardless of dictionary order.
         if len(ranked) > 1:
             gap = angles[ranked[1]] - angles[best]
-            if gap <= 1e-9 or gap < self.min_gap_deg - 1e-9:
+            if not self.clear_lead(gap):
                 return Decision(None, "Ambiguous", angles)
         return Decision(best, "Selected", angles)
 
