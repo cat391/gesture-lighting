@@ -3,6 +3,7 @@
 Run .venv/bin/python simulation/pose_view.py from the project root.
 Click the controls or press 1–5 for poses, Tab for the other arm, Space
 for rest, T for the next lamp and [ or ] for a different sample.
+Press J to cycle through human aim offsets on the same gesture.
 Press B to compare a bent elbow with a straight reach on the same sample.
 Press V to switch between the room and the two camera projections.
 With a stereo pair, press N to cycle through 0, 2, 5, 10 and 20 px of noise.
@@ -20,6 +21,7 @@ import numpy as np
 from anatomy import DEFAULT_LIMITS, Torso, head_geometry
 from closet_view import draw_closet
 from direction import angular_error_deg, forearm_ray
+from human_aim import AIM_LEVELS_DEG, AimVariation, closest_aim_point, miss_distance
 from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX, add_noise_arguments
 from occlusion import build_obstacles, chair_surfaces
 from visibility import assess_visibility
@@ -153,7 +155,13 @@ def draw_target(ax, room, gesture, selected):
     """Keep the selected lamp visible even when no legal reach exists."""
     if gesture:
         tip = np.array(gesture.arm.index_tip)
-        end = gesture.target
+        end = closest_aim_point(gesture)
+        if np.linalg.norm(end - gesture.target) > 1e-8:
+            # The dashed line follows the arm. The dotted segment shows
+            # how far the ray passes from the original lamp center.
+            gap = np.array([end, gesture.target])
+            ax.plot(*gap.T, color=INK, ls=":", lw=2, zorder=17, label="Aim miss")
+            ax.plot(*end, "o", color=LAMP, mec="white", ms=6, zorder=18)
         segment = np.array([tip, end])
         ax.plot(*segment.T, lw=4, color="white", zorder=8)
         ax.plot(*segment.T, lw=2.3, ls="--", color=LAMP, zorder=9, label="Pointing ray")
@@ -272,10 +280,13 @@ def draw_panel(panel, selection, generator, gesture, blocked):
     panel.axhline(0.24, color=BORDER)
     message = "Select an arm or a lamp to point."
     if gesture:
+        miss = miss_distance(gesture)
         values = (
             ("Outward", f"{gesture.angles.outward_deg:.1f}°"),
             ("Elevation", f"{gesture.angles.elevation_deg:.1f}°"),
-            ("Beyond tip", f"{gesture.beyond_tip_in:.1f} in"),
+            ("Miss distance", f"{miss:.1f} in")
+            if miss > 1e-8
+            else ("Beyond tip", f"{gesture.beyond_tip_in:.1f} in"),
         )
         for index, (label, value) in enumerate(values):
             x = index * 0.34
@@ -311,6 +322,7 @@ def create_pose_viewer(
     cameras=False,
     noise=LandmarkNoise(),
     calibration=None,
+    aim=AimVariation(),
 ):
     """Keep the room and user's viewing angle intact while changing the pose."""
     if (cameras or calibration is not None) and pair is None:
@@ -404,9 +416,19 @@ def create_pose_viewer(
                         limits=limits,
                     )
                     pose = gesture.pose
+                    # Change the actual limb before either lens projects it.
+                    # A blocked offset must never display the old ideal pose.
+                    gesture = aim.apply(
+                        gesture,
+                        sample=candidate.seed,
+                        lamp=candidate.lamp,
+                        room=room,
+                        limits=limits,
+                    )
                 except UnreachableTarget as error:
                     # Show the requested sample at rest instead of leaving
                     # the previous lamp's successful reach on screen.
+                    gesture = None
                     blocked = str(error)
         except ValueError as error:
             if not overlay:
@@ -447,6 +469,12 @@ def create_pose_viewer(
             label = calibration.label if use_offset else "Correct calibration"
             prompt = "    /    C   Toggle" if interactive and calibration.amount else ""
             heading.set_text(f"CALIBRATION    /    {label}{prompt}")
+        elif aim.angle_deg:
+            heading.set_text(
+                f"HUMAN AIM    /    {aim.angle_deg:g}° offset    /    Seed {aim.seed}"
+            )
+        else:
+            heading.set_text("GESTURE LIGHTING    /    POINTING SIMULATOR")
 
         scene.set_visible(not cameras)
         if switch:
@@ -475,6 +503,7 @@ def create_pose_viewer(
             hints += f"     /     B   {mode}"
             if pair and not cameras:
                 hints += "     /     N   Noise"
+            hints += "     /     J   Aim"
         instructions.set_text(hints)
         for artist in overlay:
             artist.remove()
@@ -486,18 +515,25 @@ def create_pose_viewer(
         if ray is not None:
             if not cameras and (noise.sigma_px or use_offset):
                 if ray.valid:
-                    summary = "Purple = estimate    /    Orange = ideal"
+                    summary = "Purple = estimate    /    Orange = aim"
                     if not draw_estimate(scene, ray):
                         summary = "Estimated wrist outside room"
                 summary += f"    /    {noise.sigma_px:g} px noise"
+            elif not cameras and aim.angle_deg and ray.valid:
+                summary = "Orange = aim    /    Dots = miss"
 
             if ray.valid:
+                # Compare the estimate to the actual arm, even when the
+                # physical pointing direction misses the intended lamp.
                 angle = angular_error_deg(ray.direction, gesture.direction)
-                summary += f"    /    Direction error {angle:.1f}°"
+                metric = "Camera error" if aim.angle_deg else "Direction error"
+                summary += f"    /    {metric} {angle:.1f}°"
             else:
                 summary += "    /    Direction unavailable"
                 notice.set_color(WARNING)
 
+        if aim.angle_deg and gesture and calibration:
+            summary += f"    /    Aim offset {aim.angle_deg:g}°"
         notice.set_text(summary if not cameras or report else "Camera views")
         overlay[:] = [artist for artist in scene.get_children() if artist not in fixed]
         state = (
@@ -529,7 +565,7 @@ def create_pose_viewer(
 
     def on_key(event):
         """Use the same selection updates for keyboard and panel controls."""
-        nonlocal limits, noise, use_offset
+        nonlocal limits, noise, use_offset, aim
         changes = {str(i): {"scenario": name} for i, name in enumerate(POSE_NAMES, 1)}
         changes.update(
             {
@@ -551,6 +587,12 @@ def create_pose_viewer(
         elif event.key == "c" and calibration and calibration.amount:
             # Compare the same measured pixels with and without the offset.
             use_offset = not use_offset
+            update(selection)
+        elif event.key == "j":
+            angle = next(
+                (level for level in AIM_LEVELS_DEG if level > aim.angle_deg), 0
+            )
+            aim = replace(aim, angle_deg=angle)
             update(selection)
         elif event.key == "n" and pair:
             # Keep the pose and random draw fixed as the error grows.
@@ -605,6 +647,12 @@ def main():
         default=DEFAULT_LIMITS.elbow_flexion,
         help="Maximum pointing elbow bend in degrees, 0 for straight arms only",
     )
+    parser.add_argument(
+        "--aim-deg", type=float, default=0, help="Physical pointing offset in degrees"
+    )
+    parser.add_argument(
+        "--aim-seed", type=int, default=0, help="Choose the direction of the miss"
+    )
     add_noise_arguments(parser)
     args = parser.parse_args()
 
@@ -634,6 +682,7 @@ def main():
             ),
             cameras=args.cameras or args.noise_px is not None,
             noise=noise,
+            aim=AimVariation(args.aim_deg, args.aim_seed),
         )
     except ValueError as error:
         parser.error(str(error))
