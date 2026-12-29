@@ -5,6 +5,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
 import numpy as np
 
+from accuracy_view import draw_results as draw_accuracy
 from human_aim import AIM_LEVELS_DEG
 from lamp_selection import SelectionRules
 from landmark_noise import NOISE_LEVELS_PX
@@ -153,7 +154,7 @@ def draw_results(results, generator, pair, interactive=True):
             11,
             MUTED,
         )
-        hint = "Click a cell to update both tables     /     M   Change metric     /     Enter   Inspect lamp choices and replay gestures"
+        hint = "Click a cell to compare     /     M   Metric     /     H   Accuracy by arm and posture     /     Enter   Lamp choices"
         if not interactive:
             last = exp.seed + exp.runs * exp.count - 1
             hint = f"Pose samples {exp.seed}–{last} per posture. Both arms and all three lamps are tested for each pose. Calibration is ideal."
@@ -175,10 +176,11 @@ def draw_results(results, generator, pair, interactive=True):
         if event.key == "m":
             metric = (metric + 1) % len(METRICS)
             redraw()
-        elif event.key == "enter":
+        elif event.key in ("enter", "h"):
             settings = exp.settings(condition, rules)
             trials = results.replay(condition, rules)
-            chart = draw_selections(trials, generator, pair, settings)
+            draw = draw_accuracy if event.key == "h" else draw_selections
+            chart = draw(trials, generator, pair, settings)
             chart.show()
 
     redraw()

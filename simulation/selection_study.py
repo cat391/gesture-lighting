@@ -2,6 +2,7 @@
 
 Run .venv/bin/python simulation/selection_study.py for the ideal reference.
 Add --noise-px 2 --aim-deg 3 to test a hypothetical combination of errors.
+Add --heatmap to compare arms and diagnose missed gestures.
 """
 
 import argparse
@@ -19,7 +20,7 @@ from pointing import SIDES, UnreachableTarget, point_at
 from poses import PoseGenerator, SCENARIOS
 from reconstruction_errors import dresser_pairs
 from validate_poses import Trial
-from visibility import assess_visibility
+from visibility import LANDMARKS, VISIBLE, assess_visibility
 from zones import load_environment
 
 
@@ -40,6 +41,7 @@ class Attempt:
     intended: str
     decision: Decision
     detail: str = ""
+    missing_joints: tuple[str, ...] = ()
 
     @property
     def outcome(self):
@@ -61,12 +63,30 @@ def capture(room, pair, ideal, sample, lamp, aim):
     return Trial(pose.scenario, sample, lamp, side, report)
 
 
+def missing_joint(lens, joint, status):
+    """Describe which lens lost the joint and what blocked the view."""
+    if status in ("Out of frame", "Behind camera"):
+        cause = status.lower()
+    else:
+        cause = f"hidden by {status.lower()}"
+    return f"{lens} lens · {joint.lower()} {cause}"
+
+
 def unavailable(trial):
     """Keep blocked motion and missing views separate from selector rejections."""
     key = (trial.scenario, trial.seed, trial.side, trial.lamp)
     if not trial.reachable:
         return Attempt(*key, Decision(None, "Blocked offset", {}), trial.reason)
-    return Attempt(*key, Decision(None, "Missing view", {}), trial.outcome)
+    # Keep every lost sightline for diagnosis, but only one failed attempt.
+    # The shoulder and fingertip are optional for the forearm ray.
+    report = trial.report
+    missing = tuple(
+        missing_joint(lens, joint, status)
+        for lens, view in (("Left", report.left), ("Right", report.right))
+        for joint, status in zip(LANDMARKS[1:3], view.status[1:3])
+        if status != VISIBLE
+    )
+    return Attempt(*key, Decision(None, "Missing view", {}), trial.outcome, missing)
 
 
 def evaluate(room, pair, pose, sample, side, lamp, settings):
@@ -147,6 +167,7 @@ def write_csv(path, attempts, lamps, pair, settings):
                 "outcome",
                 "reason",
                 "detail",
+                "missing_joints",
                 "spacing_in",
                 "height_in",
                 "noise_px",
@@ -170,6 +191,7 @@ def write_csv(path, attempts, lamps, pair, settings):
                     trial.outcome,
                     decision.reason,
                     trial.detail,
+                    " | ".join(trial.missing_joints),
                     round(pair.baseline, 6),
                     pair.left.position[2],
                     settings.noise.sigma_px,
@@ -199,6 +221,11 @@ def main():
     add_selection_arguments(parser)
     parser.add_argument("--save", type=Path, help="Save the chart without a window")
     parser.add_argument("--csv", type=Path, help="Export individual attempts")
+    parser.add_argument(
+        "--heatmap",
+        action="store_true",
+        help="Break down picks and blind spots by posture, arm and lamp",
+    )
     add_noise_arguments(parser)
     args = parser.parse_args()
 
@@ -227,7 +254,10 @@ def main():
     if args.csv:
         write_csv(args.csv, attempts, generator.room.lamps, pair, settings)
     if args.save or not args.csv:
-        from selection_view import show_results
+        if args.heatmap:
+            from accuracy_view import show_results
+        else:
+            from selection_view import show_results
 
         show_results(attempts, generator, pair, settings, args.save)
 

@@ -23,6 +23,24 @@ REASONS = (
 )
 
 
+def replay_attempt(trial, generator, pair, settings):
+    """Recreate the original intent, including the error draws and camera view."""
+    selection = Selection(trial.scenario, trial.side, trial.intended, trial.sample)
+    viewer = create_pose_viewer(
+        generator,
+        pair,
+        selection,
+        aim=settings.aim,
+        noise=settings.noise,
+        rules=settings.rules,
+        cameras=trial.decision.reason in ("Missing view", "No direction"),
+    )
+    viewer.canvas.manager.set_window_title(
+        f"Replay · Initial result · {trial.outcome} · {trial.detail or trial.decision.reason}"
+    )
+    viewer.show()
+
+
 def draw_results(attempts, generator, pair, settings, interactive=True):
     """Use all requested gestures as the denominator, even if stereo failed."""
     figure = plt.figure(figsize=(13, 8.3), facecolor=PAPER)
@@ -183,23 +201,7 @@ def draw_results(attempts, generator, pair, settings, interactive=True):
         for patch, group in cells:
             if not patch.contains(event)[0]:
                 continue
-            trial = group[0]
-            selection = Selection(
-                trial.scenario, trial.side, trial.intended, trial.sample
-            )
-            viewer = create_pose_viewer(
-                generator,
-                pair,
-                selection,
-                aim=settings.aim,
-                noise=settings.noise,
-                rules=settings.rules,
-                cameras=trial.decision.reason in ("Missing view", "No direction"),
-            )
-            viewer.canvas.manager.set_window_title(
-                f"Replay · Initial result · {trial.outcome} · {trial.detail or trial.decision.reason}"
-            )
-            viewer.show()
+            replay_attempt(group[0], generator, pair, settings)
             break
 
     redraw()
