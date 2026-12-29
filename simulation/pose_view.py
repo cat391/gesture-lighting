@@ -5,7 +5,7 @@ Click the controls or press 1–5 for poses, Tab for the other arm, Space
 for rest, T for the next lamp and [ or ] for a different sample.
 Press B to compare a bent elbow with a straight reach on the same sample.
 Press V to switch between the room and the two camera projections.
-In camera view, press N to cycle through 0, 2, 5, 10 and 20 px of noise.
+With a stereo pair, press N to cycle through 0, 2, 5, 10 and 20 px of noise.
 """
 
 import argparse
@@ -19,6 +19,7 @@ import numpy as np
 
 from anatomy import DEFAULT_LIMITS, Torso, head_geometry
 from closet_view import draw_closet
+from direction import angular_error_deg, forearm_ray
 from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX, add_noise_arguments
 from occlusion import build_obstacles, chair_surfaces
 from visibility import assess_visibility
@@ -38,6 +39,7 @@ POSE_NAMES = {
     "entering": "Entering",
 }
 ACTIVE = "#3056CC"
+ESTIMATE = "#8D38BB"
 REST = "#364E68"
 WARNING = "#AD3826"
 BORDER = "#D4DFE7"
@@ -124,6 +126,29 @@ def draw_skeleton(ax, pose, gesture):
         )
 
 
+def draw_estimate(ax, ray):
+    """Show the reconstructed wrist and pointing direction up to the room edge."""
+    # In a noisy trial the estimated wrist may be outside the bedroom.
+    # Keep the measured angle, but avoid drawing a marker through a wall.
+    bounds = np.sort([ax.get_xlim(), ax.get_ylim(), ax.get_zlim()])
+    wrist = ray.origin_in
+    if np.any(wrist < bounds[:, 0]) or np.any(wrist > bounds[:, 1]):
+        return False
+
+    # Stop at the first wall, floor or ceiling in front of the wrist.
+    # The intended lamp plays no part in the estimated line.
+    direction = ray.direction
+    boundary = np.where(direction > 0, bounds[:, 1], bounds[:, 0])
+    distances = np.full(3, np.inf)
+    np.divide(boundary - wrist, direction, out=distances, where=direction != 0)
+    end = wrist + distances.min() * direction
+    line = np.array([wrist, end])
+    ax.plot(*line.T, color="white", lw=5, zorder=18)
+    ax.plot(*line.T, color=ESTIMATE, lw=2.5, zorder=19, label="Estimated ray")
+    ax.plot(*wrist, "o", color=ESTIMATE, mec="white", ms=8, zorder=20)
+    return True
+
+
 def draw_target(ax, room, gesture, selected):
     """Keep the selected lamp visible even when no legal reach exists."""
     if gesture:
@@ -159,7 +184,7 @@ def draw_target(ax, room, gesture, selected):
             weight="bold",
             color="white",
             bbox=dict(boxstyle="circle,pad=0.4", fc=color, ec="white", lw=1.5),
-            zorder=16 if chosen else 6,
+            zorder=21 if chosen else 6,
         )
 
 
@@ -392,6 +417,7 @@ def create_pose_viewer(
         selection = candidate
         notice.set_color(MUTED)
         report = mesh = None
+        observations = result = ray = None
         summary = "Teal arrow   Chest direction     /     Torso shape estimated"
         if gesture and pair:
             mesh = build_obstacles(room, gesture)
@@ -401,24 +427,33 @@ def create_pose_viewer(
                 summary += "    /    End-on forearm"
             if not report.forearm_visible:
                 notice.set_color(WARNING)
-        notice.set_text(summary if not cameras or report else "Camera views")
+
+            observations = noise.observe(
+                report,
+                scenario=selection.scenario,
+                sample=selection.seed,
+                side=selection.side,
+                lamp=selection.lamp,
+            )
+            result = observations.reconstruct(pair)
+            ray = forearm_ray(result.points_in)
+
         scene.set_visible(not cameras)
         if switch:
             switch.set_text("V    Show room" if cameras else "V    Camera views")
         if cameras:
             if inspection is None:
                 inspection = fig.add_axes([0.045, 0.09, 0.6, 0.71])
-            observations = None
-            if report:
-                observations = noise.observe(
-                    report,
-                    scenario=selection.scenario,
-                    sample=selection.seed,
-                    side=selection.side,
-                    lamp=selection.lamp,
-                )
             draw_visibility(
-                inspection, pair, gesture, report, mesh, blocked, observations, noise
+                inspection,
+                pair,
+                gesture,
+                report,
+                mesh,
+                blocked,
+                observations,
+                noise,
+                result,
             )
         if inspection is not None:
             inspection.set_visible(cameras)
@@ -428,6 +463,8 @@ def create_pose_viewer(
         if interactive:
             mode = "Bend allowed" if limits.elbow_flexion else "Straight only"
             hints += f"     /     B   {mode}"
+            if pair and not cameras:
+                hints += "     /     N   Noise"
         instructions.set_text(hints)
         for artist in overlay:
             artist.remove()
@@ -435,6 +472,23 @@ def create_pose_viewer(
         draw_chair(scene, room, pose)
         draw_skeleton(scene, pose, gesture)
         draw_target(scene, room, gesture, None if selection.resting else selection.lamp)
+
+        if ray is not None:
+            if not cameras and noise.sigma_px:
+                if ray.valid:
+                    summary = "Purple = estimate    /    Orange = ideal"
+                    if not draw_estimate(scene, ray):
+                        summary = "Estimated wrist outside room"
+                summary += f"    /    {noise.sigma_px:g} px noise"
+
+            if ray.valid:
+                angle = angular_error_deg(ray.direction, gesture.direction)
+                summary += f"    /    Direction error {angle:.1f}°"
+            else:
+                summary += "    /    Direction unavailable"
+                notice.set_color(WARNING)
+
+        notice.set_text(summary if not cameras or report else "Camera views")
         overlay[:] = [artist for artist in scene.get_children() if artist not in fixed]
         state = (
             f"{selection.side.title()} arm → {selection.lamp} lamp"
@@ -484,7 +538,7 @@ def create_pose_viewer(
         )
         if event.key == "v" and pair:
             toggle_cameras()
-        elif event.key == "n" and cameras:
+        elif event.key == "n" and pair:
             # Keep the pose and random draw fixed as the error grows.
             level = next((px for px in NOISE_LEVELS_PX if px > noise.sigma_px), 0)
             noise = replace(noise, sigma_px=level)

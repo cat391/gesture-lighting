@@ -6,31 +6,56 @@ import numpy as np
 
 from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX
 from pose_view import POSE_NAMES, Selection, create_pose_viewer
+from reconstruction_errors import matched_directions
 from visibility import LANDMARKS
 from visualize import INK, MUTED, PAPER
 
 
 COLORS = LinearSegmentedColormap.from_list(
-    "error_inches", ["#E1F3F0", "#A2D6CA", "#F9E3BD", "#EFAD75", "#A33D1C"]
+    "reconstruction_error", ["#E1F3F0", "#A2D6CA", "#F9E3BD", "#EFAD75", "#A33D1C"]
 )
 ROWS = ("All landmarks", "Depth only", *LANDMARKS, *POSE_NAMES.values())
+DIRECTION_ROWS = (
+    "All gestures",
+    "Left arm",
+    "Right arm",
+    "Dresser lamp",
+    "Bedside lamp",
+    "Standing lamp",
+    *POSE_NAMES.values(),
+)
 
 
-def summarize(run, matched, percentile):
+def summarize(run, matched, percentile, *, direction=False):
     """Find the nearest real trial to each percentile for click-to-replay."""
-    values = np.full((len(ROWS), len(NOISE_LEVELS_PX)), np.nan)
     examples = {}
     scenarios = np.array([trial.scenario for trial in run.trials])
-    # Select individual joints by column and postures by row. A posture
-    # pools all its matched joints, including partially visible arms.
-    groups = [matched, matched]
-    for joint in range(len(LANDMARKS)):
-        groups.append(matched & (np.arange(len(LANDMARKS)) == joint))
-    for scenario in POSE_NAMES:
-        groups.append(matched & (scenarios == scenario)[:, None])
+    if direction:
+        # One angle per gesture. Give it a single column so it can share
+        # the same percentile and replay calculation as per-joint errors.
+        arms = np.array([trial.side for trial in run.trials])
+        lamps = np.array([trial.lamp for trial in run.trials])
+        groups = [matched]
+        groups.extend(matched & (arms == side) for side in ("left", "right"))
+        groups.extend(
+            matched & (lamps == lamp) for lamp in ("dresser", "bedside", "standing")
+        )
+        groups.extend(matched & (scenarios == name) for name in POSE_NAMES)
+        groups = [group[..., None] for group in groups]
+    else:
+        # A posture pools all matched joints, including partially visible arms.
+        groups = [matched, matched]
+        for joint in range(len(LANDMARKS)):
+            groups.append(matched & (np.arange(len(LANDMARKS)) == joint))
+        for scenario in POSE_NAMES:
+            groups.append(matched & (scenarios == scenario)[:, None])
 
+    values = np.full((len(groups), len(NOISE_LEVELS_PX)), np.nan)
     for row, mask in enumerate(groups):
-        errors = run.depth_error_in if row == 1 else run.error_in
+        if direction:
+            errors = run.error_deg[..., None]
+        else:
+            errors = run.depth_error_in if row == 1 else run.error_in
         for column, keep in enumerate(mask):
             if not keep.any():
                 continue
@@ -43,12 +68,13 @@ def summarize(run, matched, percentile):
     return values, examples
 
 
-def draw_results(results, matched, generator, interactive=True):
+def draw_results(results, matched, generator, interactive=True, *, direction=False):
     """Use one color scale across both baselines and percentile views."""
     figure = plt.figure(figsize=(13, 8.3), facecolor=PAPER)
     figure.canvas.manager.set_window_title("Gesture Lighting · Reconstruction error")
     percentile = 50
     panels = {}
+    matched_rays = matched_directions(results, matched)
 
     def label(x, y, text, size=11, *, color=INK, bold=False, align="left"):
         figure.text(
@@ -63,6 +89,9 @@ def draw_results(results, matched, generator, interactive=True):
         )
 
     def redraw():
+        rows = DIRECTION_ROWS if direction else ROWS
+        keep = matched_rays if direction else matched
+        separators = (1, 3, 6) if direction else (2, 6)
         figure.clear()
         panels.clear()
         first = results[0]
@@ -83,35 +112,33 @@ def draw_results(results, matched, generator, interactive=True):
             align="right",
         )
         statistic = "Median" if percentile == 50 else "95th percentile"
-        label(
-            0.045, 0.868, f"{statistic} reconstruction error in inches", 23, bold=True
-        )
-        label(
-            0.045,
-            0.808,
-            "Only joints recovered at both spacings are compared. Depth follows the camera direction. All other rows measure 3D distance.",
-            11,
-            color=MUTED,
-        )
+        if direction:
+            metric = "pointing error in degrees"
+            detail = "The angle compares reconstructed and true forearm directions. Both spacings must recover the same elbow and wrist."
+        else:
+            metric = "reconstruction error in inches"
+            detail = "Only joints recovered at both spacings are compared. Depth follows the camera direction. All other rows measure 3D distance."
+        label(0.045, 0.868, f"{statistic} {metric}", 23, bold=True)
+        label(0.045, 0.808, detail, 11, color=MUTED)
 
         bottom, top = 0.203, 0.673
-        for row, name in enumerate(ROWS):
-            y = top - (row + 0.5) * (top - bottom) / len(ROWS)
-            label(0.045, y, name, bold=row < 2)
+        for row, name in enumerate(rows):
+            y = top - (row + 0.5) * (top - bottom) / len(rows)
+            label(0.045, y, name, bold=row < separators[0])
         label(0.045, 0.708, "Noise per axis", color=MUTED, bold=True)
-        label(0.045, 0.166, "Recovered", color=MUTED)
+        label(0.045, 0.166, "Recovered rays" if direction else "Recovered", color=MUTED)
         label(0.045, 0.13, "Matched", bold=True)
 
         for left, run in zip((0.202, 0.592), results):
             width = 0.363
-            values, examples = summarize(run, matched, percentile)
+            values, examples = summarize(run, keep, percentile, direction=direction)
+            valid = run.rays.valid if direction else run.valid
             axis = figure.add_axes([left, bottom, width, top - bottom])
             panels[axis] = (run, examples)
             axis.set_axis_off()
             axis.set_navigate(False)
-            # Compress the long tail of depth errors while keeping zero
-            # distinct. Only the color saturates above 100 inches.
-            tones = np.log1p(values) / np.log1p(100)
+            # Keep small errors distinct while still showing large outliers.
+            tones = np.log1p(values) / np.log1p(180 if direction else 100)
             axis.imshow(
                 tones,
                 cmap=COLORS,
@@ -120,8 +147,8 @@ def draw_results(results, matched, generator, interactive=True):
                 aspect="auto",
                 interpolation="nearest",
             )
-            for i in range(1, len(ROWS)):
-                axis.axhline(i - 0.5, color=PAPER, lw=4 if i in (2, 6) else 1)
+            for i in range(1, len(rows)):
+                axis.axhline(i - 0.5, color=PAPER, lw=4 if i in separators else 1)
             for column, sigma in enumerate(NOISE_LEVELS_PX):
                 if column:
                     axis.axvline(column - 0.5, color=PAPER, lw=2)
@@ -130,16 +157,16 @@ def draw_results(results, matched, generator, interactive=True):
                 label(
                     x,
                     0.166,
-                    f"{run.valid[column].sum():,}",
+                    f"{valid[column].sum():,}",
                     10,
                     align="center",
                     color=MUTED,
                 )
-                label(
-                    x, 0.13, f"{matched[column].sum():,}", 10, bold=True, align="center"
-                )
+                label(x, 0.13, f"{keep[column].sum():,}", 10, bold=True, align="center")
                 for row, value in enumerate(values[:, column]):
-                    text = f"{value:.2f}" if np.isfinite(value) else "—"
+                    text = "—"
+                    if np.isfinite(value):
+                        text = f"{value:.1f}°" if direction else f"{value:.2f}"
                     axis.text(
                         column,
                         row,
@@ -148,7 +175,7 @@ def draw_results(results, matched, generator, interactive=True):
                         va="center",
                         fontsize=11,
                         color="white" if tones[row, column] > 0.81 else INK,
-                        weight="bold" if row < 2 else "normal",
+                        weight="bold" if row < separators[0] else "normal",
                     )
             label(
                 left + width / 2,
@@ -159,16 +186,19 @@ def draw_results(results, matched, generator, interactive=True):
                 align="center",
             )
 
-        hint = "E   Median / 95th percentile      •      Click a value to replay a nearby example."
+        hint = "D   Degrees / inches     •     E   Median / 95th percentile     •     Click a value to replay a gesture."
         if not interactive:
-            hint = "Noise is simulated independently on each pixel axis. A dash means no matched joints."
+            hint = "Noise is simulated independently on each pixel axis. A dash means no matched samples."
         label(0.045, 0.055, hint, color=MUTED)
         label(0.955, 0.055, "Lower error is better", color=MUTED, align="right")
         figure.canvas.draw_idle()
 
     def switch(event):
-        nonlocal percentile
-        if event.key == "e":
+        nonlocal percentile, direction
+        if event.key == "d":
+            direction = not direction
+            redraw()
+        elif event.key == "e":
             percentile = 95 if percentile == 50 else 50
             redraw()
 
@@ -183,11 +213,15 @@ def draw_results(results, matched, generator, interactive=True):
         selection = Selection(trial.scenario, trial.side, trial.lamp, trial.seed)
         noise = LandmarkNoise(NOISE_LEVELS_PX[column], run.noise_seed)
         viewer = create_pose_viewer(
-            generator, run.pair, selection, cameras=True, noise=noise
+            generator, run.pair, selection, cameras=not direction, noise=noise
         )
-        metric = "depth" if row == 1 else "3D"
+        if direction:
+            detail = f"pointing error {error:.1f}°"
+        else:
+            metric = "depth" if row == 1 else "3D"
+            detail = f"{LANDMARKS[joint]} {metric} error {error:.2f} in"
         viewer.canvas.manager.set_window_title(
-            f"Replay · {run.pair.baseline:.0f} in spacing · Initial {LANDMARKS[joint]} {metric} error {error:.2f} in"
+            f"Replay · {run.pair.baseline:.0f} in spacing · Initial {detail}"
         )
         viewer.show()
 
@@ -198,8 +232,10 @@ def draw_results(results, matched, generator, interactive=True):
     return figure
 
 
-def show_results(results, matched, generator, path=None):
-    figure = draw_results(results, matched, generator, interactive=path is None)
+def show_results(results, matched, generator, path=None, *, direction=False):
+    figure = draw_results(
+        results, matched, generator, interactive=path is None, direction=direction
+    )
     if path is None:
         plt.show()
     else:

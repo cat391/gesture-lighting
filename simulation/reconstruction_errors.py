@@ -1,6 +1,7 @@
 """Measure 3D reconstruction error for two dresser baselines on matched poses.
 
 Run .venv/bin/python simulation/reconstruction_errors.py to explore the chart.
+Use --direction to measure elbow-to-wrist angular errors in degrees.
 Use --csv for per-joint results or --save for a snapshot without a window.
 """
 
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from direction import ELBOW, WRIST, PointingRay, angular_error_deg, forearm_ray
 from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX
 from placement import StereoPair, load_camera_settings, place_cameras
 from poses import PoseGenerator
@@ -34,7 +36,7 @@ def dresser_pairs(room, settings, height=90):
 
 @dataclass(frozen=True)
 class Results:
-    """Each array is indexed by noise level, arm attempt, then joint."""
+    """Joint errors have one row per noise level and attempt, with one ray per row."""
 
     pair: StereoPair
     trials: list[Trial]
@@ -42,6 +44,8 @@ class Results:
     status: np.ndarray
     error_in: np.ndarray
     depth_error_in: np.ndarray
+    rays: PointingRay
+    error_deg: np.ndarray
 
     @property
     def valid(self):
@@ -50,7 +54,7 @@ class Results:
 
 def measure(pair, trials, noise_seed=0):
     """Solve from noisy pixels first, then compare with the simulated skeleton."""
-    # Draw one unit offset per pixel and scale it across every noise level.
+    # Each level uses the same random offsets scaled by its pixel noise.
     # The viewer uses the same sample key, so a saved trial can be replayed.
     shape = (len(NOISE_LEVELS_PX), len(trials), len(LANDMARKS))
     left = np.full((*shape, 2), np.nan)
@@ -71,6 +75,8 @@ def measure(pair, trials, noise_seed=0):
             right[level, row] = observation.right
 
     recovered = triangulate(pair, left, right)
+    rays = forearm_ray(recovered.points_in)
+
     truth = np.full((len(trials), len(LANDMARKS), 3), np.nan)
     for row, trial in enumerate(trials):
         if trial.reachable:
@@ -93,6 +99,8 @@ def measure(pair, trials, noise_seed=0):
         recovered.status,
         np.linalg.norm(difference, axis=-1),
         np.abs(difference @ forward),
+        rays,
+        angular_error_deg(rays.direction, forearm_ray(truth).direction),
     )
 
 
@@ -105,6 +113,76 @@ def matched_landmarks(first, second):
     if keys(first) != keys(second) or first.noise_seed != second.noise_seed:
         raise ValueError("Both spacings need the same attempts and noise seed")
     return first.valid & second.valid
+
+
+def matched_directions(results, matched):
+    """A fair angle comparison requires both endpoints in both setups."""
+    keep = matched[..., ELBOW] & matched[..., WRIST]
+    for run in results:
+        keep &= run.rays.valid
+    return keep
+
+
+def print_directions(results, matched):
+    """Show availability out of all attempts beside matched angular errors."""
+    keep = matched_directions(results, matched)
+    first = results[0]
+    print(
+        f"{len(first.trials):,} arm attempts per spacing at {first.pair.left.position[2]:g} in high"
+    )
+    print("Elbow-to-wrist direction error in degrees on matched attempts")
+    print("Noise   Spacing    Usable rays    Matched    Median       P95")
+    for level, sigma in enumerate(NOISE_LEVELS_PX):
+        for run in results:
+            errors = run.error_deg[level, keep[level]]
+            usable = run.rays.valid[level].sum()
+            counts = f"{sigma:>3} px   {run.pair.baseline:4.0f} in   {usable:12,}   {len(errors):8,}"
+            if errors.size:
+                median, high = np.percentile(errors, [50, 95])
+                print(f"{counts}   {median:7.2f}   {high:7.2f}")
+            else:
+                print(f"{counts}   No matched directions")
+
+
+def write_directions(path, results, matched):
+    """Keep every attempt, including misses, with the ray used for replay."""
+    keep = matched_directions(results, matched)
+    with path.open("w", newline="", encoding="utf-8") as output:
+        writer = csv.writer(output)
+        writer.writerow(
+            "baseline_in height_in noise_px noise_seed scenario seed lamp arm "
+            "elbow_status wrist_status usable matched wrist_x_in wrist_y_in wrist_z_in "
+            "direction_x direction_y direction_z error_deg".split()
+        )
+        for run in results:
+            usable = run.rays.valid
+            for level, sigma in enumerate(NOISE_LEVELS_PX):
+                for row, trial in enumerate(run.trials):
+                    index = (level, row)
+                    details = [None] * 7
+                    if usable[index]:
+                        details = [
+                            *run.rays.origin_in[index],
+                            *run.rays.direction[index],
+                            run.error_deg[index],
+                        ]
+                    writer.writerow(
+                        [
+                            round(run.pair.baseline, 6),
+                            run.pair.left.position[2],
+                            sigma,
+                            run.noise_seed,
+                            trial.scenario,
+                            trial.seed,
+                            trial.lamp,
+                            trial.side,
+                            run.status[level, row, ELBOW],
+                            run.status[level, row, WRIST],
+                            usable[index],
+                            keep[index],
+                            *details,
+                        ]
+                    )
 
 
 def print_summary(results, matched):
@@ -195,7 +273,14 @@ def main():
     parser.add_argument(
         "--height", type=float, default=90, help="Dresser camera height in inches"
     )
-    parser.add_argument("--csv", type=Path, help="Save individual joint errors")
+    parser.add_argument(
+        "--direction",
+        action="store_true",
+        help="Compare pointing directions in degrees",
+    )
+    parser.add_argument(
+        "--csv", type=Path, help="Save individual joint or direction errors"
+    )
     parser.add_argument("--save", type=Path, help="Save the comparison chart")
     args = parser.parse_args()
 
@@ -213,13 +298,15 @@ def main():
     except ValueError as error:
         parser.error(str(error))
 
-    print_summary(results, matched)
+    summarize = print_directions if args.direction else print_summary
+    export = write_directions if args.direction else write_csv
+    summarize(results, matched)
     if args.csv:
-        write_csv(args.csv, results, matched)
+        export(args.csv, results, matched)
     if args.save or not args.csv:
         from reconstruction_view import show_results
 
-        show_results(results, matched, generator, args.save)
+        show_results(results, matched, generator, args.save, direction=args.direction)
 
 
 if __name__ == "__main__":

@@ -94,7 +94,9 @@ def _draw_crop(ax, camera, center, width, mesh, view, measured):
                 )
 
 
-def draw_visibility(panel, pair, gesture, report, mesh, blocked, observations, noise):
+def draw_visibility(
+    panel, pair, gesture, report, mesh, blocked, observations, noise, result
+):
     """Present the selected arm in two sensor crops and a shared status table."""
     panel.clear()
     panel.set_axis_off()
@@ -167,7 +169,6 @@ def draw_visibility(panel, pair, gesture, report, mesh, blocked, observations, n
             color=HIDDEN if view.foreshortened else MUTED,
         )
 
-    result = observations.reconstruct(pair)
     columns = (0, 0.215, 0.445, 0.675)
     for x, label in zip(
         columns, ("LANDMARK", "LEFT LENS", "RIGHT LENS", "ROOM XYZ  (in)")
