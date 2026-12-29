@@ -22,6 +22,7 @@ from anatomy import DEFAULT_LIMITS, Torso, head_geometry
 from closet_view import draw_closet
 from direction import angular_error_deg, forearm_ray
 from human_aim import AIM_LEVELS_DEG, AimVariation, closest_aim_point, miss_distance
+from lamp_selection import Decision, SelectionRules, add_selection_arguments
 from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX, add_noise_arguments
 from occlusion import build_obstacles, chair_surfaces
 from visibility import assess_visibility
@@ -313,6 +314,28 @@ def draw_panel(panel, selection, generator, gesture, blocked):
     return buttons
 
 
+def show_prediction(label, decision, intended, lamps):
+    """Keep the predicted lamp separate from the orange target chosen by the user."""
+    if decision is None:
+        label.set_text("")
+        return
+    if decision.lamp is None:
+        message = f"No selection    /    {decision.reason}"
+        color = MUTED
+    else:
+        message = f"Selected {decision.lamp} lamp"
+        color = "#006D68" if decision.lamp == intended else WARNING
+
+    scores = []
+    if decision.angles_deg:
+        for lamp in lamps:
+            angle = decision.angles_deg.get(lamp)
+            value = f"{angle:.1f}°" if angle is not None else "—"
+            scores.append(f"{LAMP_LABELS[lamp]}  {value}")
+    label.set_color(color)
+    label.set_text("      ".join([message, *scores]))
+
+
 def create_pose_viewer(
     generator,
     pair=None,
@@ -323,6 +346,7 @@ def create_pose_viewer(
     noise=LandmarkNoise(),
     calibration=None,
     aim=AimVariation(),
+    rules=SelectionRules(),
 ):
     """Keep the room and user's viewing angle intact while changing the pose."""
     if (cameras or calibration is not None) and pair is None:
@@ -442,7 +466,7 @@ def create_pose_viewer(
         selection = candidate
         notice.set_color(MUTED)
         report = mesh = None
-        observations = result = ray = None
+        observations = result = ray = decision = None
         summary = "Teal arrow   Chest direction     /     Torso shape estimated"
         if gesture and pair:
             mesh = build_obstacles(room, gesture)
@@ -464,6 +488,14 @@ def create_pose_viewer(
             # cameras. Only the solver sees a potentially incorrect calibration.
             result = observations.reconstruct(assumed_pair if use_offset else pair)
             ray = forearm_ray(result.points_in)
+            if report.forearm_visible:
+                decision = rules.select(ray, room.lamps)
+            else:
+                decision = Decision(None, "Missing view", {})
+        elif blocked and pair:
+            decision = Decision(None, "Reach blocked", {})
+
+        show_prediction(prediction, decision, selection.lamp, room.lamps)
 
         if calibration:
             label = calibration.label if use_offset else "Correct calibration"
@@ -546,6 +578,14 @@ def create_pose_viewer(
         fig.canvas.draw_idle()
 
     notice = fig.text(0.045, 0.836, "", fontsize=10, color=WARNING)
+    prediction = fig.text(
+        0.045,
+        0.797,
+        "",
+        fontsize=10,
+        weight="bold",
+        bbox=dict(facecolor=PAPER, edgecolor="none", pad=1.5),
+    )
 
     def toggle_cameras():
         """Inspect this same pose and seed from the actual lens positions."""
@@ -654,6 +694,7 @@ def main():
         "--aim-seed", type=int, default=0, help="Choose the direction of the miss"
     )
     add_noise_arguments(parser)
+    add_selection_arguments(parser)
     args = parser.parse_args()
 
     try:
@@ -683,6 +724,7 @@ def main():
             cameras=args.cameras or args.noise_px is not None,
             noise=noise,
             aim=AimVariation(args.aim_deg, args.aim_seed),
+            rules=SelectionRules(args.max_angle, args.min_gap),
         )
     except ValueError as error:
         parser.error(str(error))
