@@ -310,14 +310,17 @@ def create_pose_viewer(
     limits=DEFAULT_LIMITS,
     cameras=False,
     noise=LandmarkNoise(),
+    calibration=None,
 ):
     """Keep the room and user's viewing angle intact while changing the pose."""
-    if cameras and pair is None:
+    if (cameras or calibration is not None) and pair is None:
         raise ValueError("Camera view needs a stereo pair")
+    assumed_pair = calibration.apply(pair) if calibration else pair
+    use_offset = assumed_pair is not pair
     room = generator.room
     fig = plt.figure(figsize=(13, 8), facecolor=PAPER)
     fig.canvas.manager.set_window_title("Gesture Lighting · Pointing simulator")
-    fig.text(
+    heading = fig.text(
         0.045,
         0.937,
         "GESTURE LIGHTING    /    POINTING SIMULATOR",
@@ -435,8 +438,15 @@ def create_pose_viewer(
                 side=selection.side,
                 lamp=selection.lamp,
             )
-            result = observations.reconstruct(pair)
+            # Visibility and measured pixels always come from the physical
+            # cameras. Only the solver sees a potentially incorrect calibration.
+            result = observations.reconstruct(assumed_pair if use_offset else pair)
             ray = forearm_ray(result.points_in)
+
+        if calibration:
+            label = calibration.label if use_offset else "Correct calibration"
+            prompt = "    /    C   Toggle" if interactive and calibration.amount else ""
+            heading.set_text(f"CALIBRATION    /    {label}{prompt}")
 
         scene.set_visible(not cameras)
         if switch:
@@ -474,7 +484,7 @@ def create_pose_viewer(
         draw_target(scene, room, gesture, None if selection.resting else selection.lamp)
 
         if ray is not None:
-            if not cameras and noise.sigma_px:
+            if not cameras and (noise.sigma_px or use_offset):
                 if ray.valid:
                     summary = "Purple = estimate    /    Orange = ideal"
                     if not draw_estimate(scene, ray):
@@ -519,7 +529,7 @@ def create_pose_viewer(
 
     def on_key(event):
         """Use the same selection updates for keyboard and panel controls."""
-        nonlocal limits, noise
+        nonlocal limits, noise, use_offset
         changes = {str(i): {"scenario": name} for i, name in enumerate(POSE_NAMES, 1)}
         changes.update(
             {
@@ -538,6 +548,10 @@ def create_pose_viewer(
         )
         if event.key == "v" and pair:
             toggle_cameras()
+        elif event.key == "c" and calibration and calibration.amount:
+            # Compare the same measured pixels with and without the offset.
+            use_offset = not use_offset
+            update(selection)
         elif event.key == "n" and pair:
             # Keep the pose and random draw fixed as the error grows.
             level = next((px for px in NOISE_LEVELS_PX if px > noise.sigma_px), 0)

@@ -13,10 +13,9 @@ from pathlib import Path
 import numpy as np
 
 from direction import ELBOW, WRIST, PointingRay, angular_error_deg, forearm_ray
-from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX
+from landmark_noise import LandmarkNoise, NOISE_LEVELS_PX, Observations
 from placement import StereoPair, load_camera_settings, place_cameras
 from poses import PoseGenerator
-from triangulation import triangulate
 from validate_poses import Trial, all_trials, validate_poses
 from visibility import LANDMARKS
 from zones import load_environment
@@ -54,12 +53,16 @@ class Results:
 
 def measure(pair, trials, noise_seed=0):
     """Solve from noisy pixels first, then compare with the simulated skeleton."""
-    # Each level uses the same random offsets scaled by its pixel noise.
-    # The viewer uses the same sample key, so a saved trial can be replayed.
-    shape = (len(NOISE_LEVELS_PX), len(trials), len(LANDMARKS))
-    left = np.full((*shape, 2), np.nan)
-    right = np.full_like(left, np.nan)
     models = [LandmarkNoise(sigma, noise_seed) for sigma in NOISE_LEVELS_PX]
+    pixels = observe_trials(trials, models)
+    return score_reconstruction(pair, trials, pixels, noise_seed)
+
+
+def observe_trials(trials, models):
+    """Capture each arm once per noise level so calibration can reuse the images."""
+    shape = (len(models), len(trials), len(LANDMARKS), 2)
+    left = np.full(shape, np.nan)
+    right = np.full_like(left, np.nan)
     for row, trial in enumerate(trials):
         if not trial.reachable:
             continue
@@ -74,7 +77,12 @@ def measure(pair, trials, noise_seed=0):
             left[level, row] = observation.left
             right[level, row] = observation.right
 
-    recovered = triangulate(pair, left, right)
+    return Observations(left, right)
+
+
+def score_reconstruction(pair, trials, pixels, noise_seed, *, assumed_pair=None):
+    """Solve with the supplied calibration, then score in the real room frame."""
+    recovered = pixels.reconstruct(assumed_pair if assumed_pair is not None else pair)
     rays = forearm_ray(recovered.points_in)
 
     truth = np.full((len(trials), len(LANDMARKS), 3), np.nan)
