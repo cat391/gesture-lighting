@@ -6,4 +6,14 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Share the same pointing calculation between the demo and the tests.
+add_library(pointing src/pointing.cpp)
+target_include_directories(pointing PUBLIC include)
+
 add_executable(gesture_lighting src/main.cpp)
+target_link_libraries(gesture_lighting PRIVATE pointing)
+
+enable_testing()
+add_executable(pointing_test tests/pointing_test.cpp)
+target_link_libraries(pointing_test PRIVATE pointing)
+add_test(NAME pointing_direction COMMAND pointing_test)
