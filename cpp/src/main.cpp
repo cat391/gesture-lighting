@@ -1,8 +1,10 @@
 #include "lamp.h"
+#include "lamp_selection.h"
 #include "pointing.h"
 
 #include <iomanip>
 #include <iostream>
+#include <vector>
 
 int main() {
     // Sample joint positions in inches until we have live camera measurements.
@@ -21,7 +23,7 @@ int main() {
               << direction->z << ")\n";
 
     // Synthetic targets placed ahead, to the side, and behind the wrist.
-    const Lamp lamps[] = {
+    const std::vector<Lamp> lamps = {
         {"Dresser", {66, 88, 48}},
         {"Bedside", {76, 18, 48}},
         {"Standing", {15, 20, 48}}
@@ -36,6 +38,13 @@ int main() {
         } else {
             std::cout << "unknown angle\n";
         }
+    }
+
+    auto selected_lamp = select_lamp(wrist, *direction, lamps);
+    if (selected_lamp) {
+        std::cout << "Selected lamp: " << *selected_lamp << '\n';
+    } else {
+        std::cout << "No clear target\n";
     }
     return 0;
 }

@@ -47,3 +47,24 @@ The cross product gives us the sine of the angle through its length.
 `std::atan2` combines the two into an angle in radians, which we convert to
 degrees. An empty optional means the angle is unknown. A value of zero is
 a valid measurement and means perfect alignment.
+
+## Choose a lamp for one frame
+
+In `src/main.cpp`, `std::vector<Lamp>` holds the lamps. Unlike the previous
+fixed-size array, a vector can grow as we load lamps from a room configuration.
+Passing it as `const std::vector<Lamp>&` lets the selector read the whole
+collection without copying or changing it.
+
+In `src/lamp_selection.cpp`, we keep the two smallest angles as we walk through
+the lamps once. The smaller the angle, the closer the lamp is to the pointing
+direction. Invalid angles and lamps at or behind 90 degrees are skipped.
+
+| Best angle | Second angle | Result |
+| --- | --- | --- |
+| 4° | 12° | Select the first lamp. Its lead is 8°. |
+| 14° | 17° | No selection. The lead is only 3°. |
+| 15° | 20° | Select the first lamp. Both limits are inclusive. |
+| 16° | 40° | No selection. Even the closest lamp is too far off. |
+
+The 15° cutoff and 5° lead come from the simulator and still need testing
+with real gestures. A selection describes one frame. It does not toggle a light.
