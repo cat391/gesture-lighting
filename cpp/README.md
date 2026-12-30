@@ -29,3 +29,21 @@ Run the tests after building.
 ```sh
 (cd build && ctest --output-on-failure)
 ```
+
+## Measure the angle to each lamp
+
+The demo uses synthetic positions so the answers are easy to check. From the
+wrist at (36, 48, 48), the dresser is (30, 40, 0) inches away. Dividing by
+its distance of 50 inches gives (0.6, 0.8, 0), exactly the pointing direction.
+The angle is therefore zero. The bedside lamp is 90 degrees to the side and
+the standing lamp is 180 degrees behind the wrist.
+
+In `src/main.cpp`, the loop `for (const Lamp& lamp : lamps)` visits each lamp.
+The reference (`&`) lets the loop use the existing lamp without copying its
+name, and `const` prevents changes through that reference.
+
+In `src/lamp.cpp`, the dot product tells us how closely the directions align.
+The cross product gives us the sine of the angle through its length.
+`std::atan2` combines the two into an angle in radians, which we convert to
+degrees. An empty optional means the angle is unknown. A value of zero is
+a valid measurement and means perfect alignment.

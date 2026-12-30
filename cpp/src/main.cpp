@@ -1,5 +1,7 @@
+#include "lamp.h"
 #include "pointing.h"
 
+#include <iomanip>
 #include <iostream>
 
 int main() {
@@ -17,5 +19,23 @@ int main() {
               << direction->x << ", "
               << direction->y << ", "
               << direction->z << ")\n";
+
+    // Synthetic targets placed ahead, to the side, and behind the wrist.
+    const Lamp lamps[] = {
+        {"Dresser", {66, 88, 48}},
+        {"Bedside", {76, 18, 48}},
+        {"Standing", {15, 20, 48}}
+    };
+
+    std::cout << std::fixed << std::setprecision(2);
+    for (const Lamp& lamp : lamps) {
+        auto angle = angle_to_lamp_degrees(wrist, *direction, lamp);
+        std::cout << lamp.name << ": ";
+        if (angle) {
+            std::cout << *angle << " degrees\n";
+        } else {
+            std::cout << "unknown angle\n";
+        }
+    }
     return 0;
 }

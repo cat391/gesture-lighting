@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Share the same pointing calculation between the demo and the tests.
-add_library(pointing src/pointing.cpp)
+add_library(pointing src/pointing.cpp src/lamp.cpp)
 target_include_directories(pointing PUBLIC include)
 
 add_executable(gesture_lighting src/main.cpp)
@@ -17,3 +17,7 @@ enable_testing()
 add_executable(pointing_test tests/pointing_test.cpp)
 target_link_libraries(pointing_test PRIVATE pointing)
 add_test(NAME pointing_direction COMMAND pointing_test)
+
+add_executable(lamp_test tests/lamp_test.cpp)
+target_link_libraries(lamp_test PRIVATE pointing)
+add_test(NAME lamp_angles COMMAND lamp_test)
