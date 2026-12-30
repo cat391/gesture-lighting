@@ -18,7 +18,7 @@ std::optional<Vector3> pointing_direction(Vector3 elbow, Vector3 wrist) {
         return std::nullopt;
     }
 
-    // A unit vector keeps the direction independent of the person's arm length.
+    // Normalize the forearm vector to keep its direction and give it a length of 1.
     return Vector3{
         forearm.x / length,
         forearm.y / length,
