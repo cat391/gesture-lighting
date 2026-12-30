@@ -87,7 +87,7 @@ class CoverageOverlay:
                 linewidths=0.9,
                 zorder=3.1,
             )
-            scene.add_collection3d(shell, autolim=False)
+            scene.add_collection3d(shell)
             self.artists.append(shell)
 
         # Retain the furniture outlines for context under the colored map.
@@ -131,7 +131,7 @@ class CoverageOverlay:
             sheet = Poly3DCollection(
                 overlap, facecolors=COLORS["both"] + "65", edgecolors="none", zorder=3.2
             )
-            self.scene.add_collection3d(sheet, autolim=False)
+            self.scene.add_collection3d(sheet)
             self.slice_artists.append(sheet)
 
         draw_summary(self.panel, self.pair, height, fractions)

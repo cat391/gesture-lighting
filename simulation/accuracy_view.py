@@ -64,7 +64,9 @@ def wrong_choices(trials):
     return pairs
 
 
-def draw_results(attempts, generator, pair, settings, interactive=True):
+def draw_results(
+    attempts, generator, pair, settings, interactive=True, *, heading=None
+):
     """Each percentage uses every attempted gesture in that cell."""
     if not attempts:
         raise ValueError("The accuracy chart needs at least one attempt")
@@ -82,7 +84,9 @@ def draw_results(attempts, generator, pair, settings, interactive=True):
     buttons = []
 
     figure = plt.figure(figsize=(13.6, 8.3), facecolor=PAPER)
-    figure.canvas.manager.set_window_title("Gesture Lighting · Accuracy by arm")
+    figure.canvas.manager.set_window_title(
+        heading or "Gesture Lighting · Accuracy by arm"
+    )
     panel = figure.add_axes([0, 0, 1, 1])
     panel.set_navigate(False)
 
@@ -201,7 +205,14 @@ def draw_results(attempts, generator, pair, settings, interactive=True):
         panel.clear()
         panel.set_axis_off()
         buttons.clear()
-        label(0.035, 0.945, "GESTURE LIGHTING     /     ACCURACY", 12, MUTED, True)
+        label(
+            0.035,
+            0.945,
+            heading or "GESTURE LIGHTING     /     ACCURACY",
+            12,
+            MUTED,
+            True,
+        )
         label(
             0.965,
             0.945,
@@ -298,8 +309,10 @@ def draw_results(attempts, generator, pair, settings, interactive=True):
     return figure
 
 
-def show_results(attempts, generator, pair, settings, path=None):
-    figure = draw_results(attempts, generator, pair, settings, interactive=path is None)
+def show_results(attempts, generator, pair, settings, path=None, *, heading=None):
+    figure = draw_results(
+        attempts, generator, pair, settings, interactive=path is None, heading=heading
+    )
     if path is None:
         plt.show()
     else:

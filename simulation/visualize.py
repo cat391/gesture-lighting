@@ -10,7 +10,7 @@ from matplotlib.patches import Polygon, Rectangle
 from matplotlib.ticker import MultipleLocator
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-from field_view import CoverageOverlay
+from field_view import COLORS as FIELD_COLORS, CoverageOverlay
 from closet_view import draw_cable, draw_closet, draw_detail
 from placement import DEFAULT_MOUNT, WALLS, load_camera_settings, place_cameras
 from room import CONFIG, build_room, load_config
@@ -146,6 +146,8 @@ def draw_room(ax, room, wall=None):
 def draw_markers(ax, room, furniture_ids, is_3d, corner=False):
     """Place furniture numbers and lamp letters at their model coordinates."""
     for name, box in room.furniture.items():
+        if name not in furniture_ids:
+            continue
         # Start in the middle of the top face. On a lamp stand, move the
         # number toward the free end so the two markers stay distinguishable.
         center = box.vertices[4:].mean(axis=0)
@@ -204,21 +206,31 @@ def draw_cameras(ax, pair, is_3d, bar_color="#006D68"):
     cameras = (pair.left, pair.right)
     positions = np.array([camera.position for camera in cameras])
 
-    # Dropping Z gives the overhead view of exactly the same stereo bar.
+    # The two independently aimed webcams sit on separate brackets.
+    # Only the parallel mounts share a physical bar between the lenses.
     dimensions = 3 if is_3d else 2
-    artists.extend(
-        ax.plot(*positions[:, :dimensions].T, color=bar_color, lw=3, zorder=6)
-    )
+    separate = not np.allclose(pair.left.rotation, pair.right.rotation)
+    if not separate:
+        artists.extend(
+            ax.plot(*positions[:, :dimensions].T, color=bar_color, lw=3, zorder=6)
+        )
 
     for label, camera in zip(("L", "R"), cameras):
-        # The third rotation row is the unit forward vector in room coordinates.
-        # Draw just the first foot of the optical axis to keep the room readable.
-        direction = 12 * camera.rotation[2]
+        # Give the two independent mounts the same colors as their fields
+        # of view. The longer arrows make their different aims easy to see.
+        if separate:
+            bar_color = FIELD_COLORS["left" if label == "L" else "right"]
+        direction = (52 if separate else 12) * camera.rotation[2]
         tip = camera.position + direction
 
         if is_3d:
             arrow = ax.quiver(
-                *camera.position, *direction, color=bar_color, lw=2, zorder=7
+                *camera.position,
+                *direction,
+                color=bar_color,
+                lw=2,
+                zorder=7,
+                arrow_length_ratio=0.18 if separate else 0.3,
             )
         else:
             arrow = ax.annotate(
@@ -236,13 +248,77 @@ def draw_cameras(ax, pair, is_3d, bar_color="#006D68"):
             va="center",
             color="white",
             weight="bold",
-            fontsize=8,
-            bbox=dict(boxstyle="round,pad=0.3", fc=bar_color, ec="white"),
+            fontsize=12 if separate else 8,
+            bbox=dict(boxstyle="round,pad=0.35", fc=bar_color, ec="white"),
             clip_on=False,
             zorder=8,
         )
         artists.extend((arrow, marker))
     return artists
+
+
+def draw_split_key(fig, room, pair):
+    """Report the actual optical centers and aim of the two simulated C270s."""
+    panel = fig.add_axes([0.68, 0.095, 0.30, 0.755])
+    panel.set_axis_off()
+    panel.set_navigate(False)
+    panel.set(xlim=(0, 1), ylim=(0, 1))
+
+    def label(x, y, text, size=10, color=INK, bold=False):
+        panel.text(
+            x,
+            y,
+            text,
+            fontsize=size,
+            color=color,
+            va="center",
+            weight="bold" if bold else "normal",
+        )
+
+    label(0, 0.94, "Proposed lens positions", 14, bold=True)
+    label(0, 0.88, "X, Y, Z in inches from the dresser corner", 10, MUTED)
+    for side, name, y in (
+        ("right", "Closet corner", 0.775),
+        ("left", "Entrance recess", 0.465),
+    ):
+        camera = getattr(pair, side)
+        x, depth, height = camera.position
+        forward = camera.rotation[2]
+        tilt = -np.degrees(np.arcsin(forward[2]))
+        # Use the inward wall normal as the horizontal reference so a
+        # person at each bracket can aim toward the desk or the bed.
+        turn = np.degrees(np.arctan2(forward[1], -forward[0]))
+        toward = "bed" if turn > 0 else "desk"
+        color = FIELD_COLORS[side]
+        panel.text(
+            0.05,
+            y,
+            side[0].upper(),
+            color="white",
+            weight="bold",
+            fontsize=12,
+            ha="center",
+            va="center",
+            bbox=dict(boxstyle="round,pad=0.35", fc=color, ec="none"),
+        )
+        label(0.13, y, name, 13, bold=True)
+        label(0.13, y - 0.069, f"({x:g}, {depth:g}, {height:g})", 11, MUTED)
+        label(
+            0.13,
+            y - 0.136,
+            f"{abs(turn):.0f}° toward {toward}   /   {tilt:.0f}° down",
+            11,
+        )
+        # Use the back wall as the datum for the entrance, since the
+        # angled cut at that corner is still an estimate.
+        offset = depth if side == "right" else room.floor[:, 1].max() - depth
+        wall = "desk" if side == "right" else "back"
+        label(0.13, y - 0.192, f"{offset:g} in from the {wall} wall", 10, MUTED)
+        panel.axhline(y - 0.245, color="#D3DFE5")
+    label(0, 0.161, "Aim from straight out of each wall.", 10, bold=True)
+    label(0, 0.096, "Lens centers sit 3 in off the left walls.", 10, MUTED)
+    label(0, 0.035, "The entrance outline is approximate.", 10, MUTED)
+    return panel
 
 
 def draw_key(fig, room, furniture_ids):
@@ -312,7 +388,14 @@ def create_viewer(
     furniture_ids = {name: item["id"] for name, item in config["furniture"].items()}
 
     pair = None
-    if wall:
+    split = wall == "split"
+    if split:
+        # Share the camera model with the accuracy study, including the
+        # conversion from the advertised diagonal field of view.
+        from c270_study import make_pair
+
+        pair = make_pair(room, "split")
+    elif wall:
         if settings is None:
             settings = load_camera_settings()
         pair = place_cameras(room, wall, settings)
@@ -330,7 +413,13 @@ def create_viewer(
     title = fig.text(0.05, 0.866, "", color=INK, fontsize=21, weight="bold")
 
     summary = ""
-    if pair:
+    if split:
+        summary = (
+            f"Logitech C270    /    {pair.left.width_px} × {pair.left.height_px}    /    "
+            f"{pair.left.horizontal_fov_deg:.1f}° horizontal    /    {pair.left.vertical_fov_deg:.1f}° vertical"
+        )
+        fig.canvas.manager.set_window_title("Gesture Lighting · C270 placement")
+    elif pair:
         location = {"corner": "Desk / closet corner", "dresser": "Dresser corner"}.get(
             wall, f"{wall.capitalize()} wall"
         )
@@ -363,6 +452,12 @@ def create_viewer(
     if not interactive and initial_view == "detail":
         footer = "Teal   Stereo bar     /     Pink   Cable on solid wall     /     Camera housings and bracket illustrative"
 
+    if split:
+        footer = (
+            "1   3D view    /    2   Floor plan    /    Drag to rotate"
+            if interactive
+            else "Arrows show where each camera points"
+        )
     if config.get("estimates"):
         footer += "    /    Estimated dimensions"
 
@@ -384,7 +479,12 @@ def create_viewer(
     plan = fig.add_axes([0.06, 0.12, 0.56, 0.675])
     draw_room(scene, room, wall)
     draw_plan(plan, room)
-    legend = draw_key(fig, room, furniture_ids)
+    if split:
+        scene.view_init(elev=25, azim=210)
+        scene.set_box_aspect([*room.floor[:, :2].max(axis=0), room.height], zoom=1.07)
+        legend = draw_split_key(fig, room, pair)
+    else:
+        legend = draw_key(fig, room, furniture_ids)
 
     draw_closet(scene, room, True)
     draw_closet(plan, room, False)
@@ -405,7 +505,11 @@ def create_viewer(
         ax.set_facecolor(PAPER)
         ax.tick_params(labelsize=8, colors=MUTED)
         draw_markers(
-            ax, room, furniture_ids, is_3d=ax is scene, corner=wall == "corner"
+            ax,
+            room,
+            {} if split else furniture_ids,
+            is_3d=ax is scene,
+            corner=wall == "corner",
         )
         if pair:
             mount_artists.extend(draw_cameras(ax, pair, is_3d=ax is scene))
@@ -489,12 +593,19 @@ def create_viewer(
             detail_key.set_visible(view == "detail")
 
         titles = {"3d": "Room in 3D", "plan": "Floor plan", "detail": "Corner mount"}
+        if split:
+            titles.update(
+                {"3d": "C270 placement in 3D", "plan": "C270 placement from above"}
+            )
         if coverage_visible():
             titles.update({"3d": "Camera fields of view", "plan": "Stereo coverage"})
         title.set_text(titles[view])
 
     def on_key(event):
         """Switch views without changing the underlying geometry."""
+        # The all-walls comparison assumes a single parallel stereo bar.
+        if split and event.key == "3":
+            return
         # Comparing mounts or inspecting the bracket hides the current slice.
         if coverage_visible() and (
             event.key == "3" or (event.key == "4" and wall == "corner")
@@ -537,8 +648,8 @@ def main():
     )
     parser.add_argument(
         "--wall",
-        choices=(*WALLS, "corner", "dresser"),
-        help="Place a stereo bar on this wall",
+        choices=(*WALLS, "corner", "dresser", "split"),
+        help="Choose a stereo bar location or split for the two C270 brackets",
     )
     parser.add_argument(
         "--corner-spacing",
@@ -573,7 +684,9 @@ def main():
         if not 0 <= args.slice_height <= ceiling:
             parser.error(f"Slice height must be between 0 and {ceiling:g} inches")
     print(f"Viewing {path.relative_to(CONFIG.parent)}")
-    settings = load_camera_settings(args.example) if args.wall or args.example else None
+    settings = None
+    if args.wall != "split" and (args.wall or args.example):
+        settings = load_camera_settings(args.example)
     if args.corner_spacing is not None:
         settings["corner"]["baseline_in"] = args.corner_spacing
 
