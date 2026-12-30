@@ -4,7 +4,8 @@
 
 std::optional<std::string> select_lamp(Vector3 wrist, Vector3 direction,
                                        const std::vector<Lamp>& lamps) {
-    // Start with the same provisional thresholds as the Python simulator.
+    // The closest lamp must be within 15 degrees of where you're pointing
+    // and at least 5 degrees closer to your aim than the next closest lamp.
     constexpr double maximum_angle_degrees = 15.0;
     constexpr double minimum_lead_degrees = 5.0;
     constexpr double rounding_tolerance = 1e-9;
@@ -20,21 +21,25 @@ std::optional<std::string> select_lamp(Vector3 wrist, Vector3 direction,
         }
 
         if (*angle < best_angle) {
-            // The previous leader is now the runner-up.
+            // This lamp is closest to our aim so far. Move the old best angle into second place before replacing it.
             second_best_angle = best_angle;
             best_angle = *angle;
             best_name = lamp.name;
         } else if (*angle < second_best_angle) {
+            // Only the second-smallest angle needs updating.
             second_best_angle = *angle;
         }
     }
 
-    // Rank first. A lamp at 17 degrees can still make a 14-degree target ambiguous.
+    // Check the 15-degree limit after ranking because a lamp just outside it
+    // can still make it unclear which lamp you're pointing at.
     if (!best_name || best_angle > maximum_angle_degrees + rounding_tolerance) {
         return std::nullopt;
     }
 
-    // With only one valid lamp, the runner-up stays at infinity and this check passes.
+    // If the angles are 14 and 17 degrees, the gap is only 3 degrees.
+    // That's less than 5 degrees, so we select neither lamp.
+    // With just one valid lamp, the gap is infinite and this check passes.
     double lead = second_best_angle - best_angle;
     if (lead < minimum_lead_degrees - rounding_tolerance) {
         return std::nullopt;
