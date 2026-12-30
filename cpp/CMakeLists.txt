@@ -10,8 +10,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(pointing src/pointing.cpp src/lamp.cpp src/lamp_selection.cpp)
 target_include_directories(pointing PUBLIC include)
 
+add_library(gesture_tracker src/gesture_tracker.cpp)
+target_include_directories(gesture_tracker PUBLIC include)
+
 add_executable(gesture_lighting src/main.cpp)
-target_link_libraries(gesture_lighting PRIVATE pointing)
+target_link_libraries(gesture_lighting PRIVATE pointing gesture_tracker)
 
 enable_testing()
 add_executable(pointing_test tests/pointing_test.cpp)
@@ -25,3 +28,7 @@ add_test(NAME lamp_angles COMMAND lamp_test)
 add_executable(lamp_selection_test tests/lamp_selection_test.cpp)
 target_link_libraries(lamp_selection_test PRIVATE pointing)
 add_test(NAME lamp_selection COMMAND lamp_selection_test)
+
+add_executable(gesture_tracker_test tests/gesture_tracker_test.cpp)
+target_link_libraries(gesture_tracker_test PRIVATE gesture_tracker)
+add_test(NAME gesture_tracker COMMAND gesture_tracker_test)

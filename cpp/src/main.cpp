@@ -1,3 +1,4 @@
+#include "gesture_tracker.h"
 #include "lamp.h"
 #include "lamp_selection.h"
 #include "pointing.h"
@@ -45,6 +46,17 @@ int main() {
         std::cout << "Selected lamp: " << *selected_lamp << '\n';
     } else {
         std::cout << "No clear target\n";
+    }
+
+    // Replay the same pointing pose for three seconds without sleeping.
+    using namespace std::chrono_literals;
+    GestureTracker tracker;
+    const GestureTracker::TimePoint start{};
+    for (auto elapsed = 0ms; elapsed <= 3000ms; elapsed += 100ms) {
+        auto command = tracker.update(start + elapsed, ArmPose::Pointing, selected_lamp);
+        if (command) {
+            std::cout << elapsed.count() << " ms: Simulated toggle for " << *command << '\n';
+        }
     }
     return 0;
 }

@@ -68,3 +68,28 @@ direction. Invalid angles and lamps at or behind 90 degrees are skipped.
 
 The 15° cutoff and 5° lead come from the simulator and still need testing
 with real gestures. A selection describes one frame. It does not toggle a light.
+
+## Turn a series of frames into one command
+
+Create one `GestureTracker` outside the frame loop. Its private members remember
+the current lamp and when the hold began. Creating it inside the loop would
+erase that history on every frame.
+
+| State | What happens next |
+| --- | --- |
+| Idle | A clear target starts a hold. |
+| Holding | Stay on the same lamp for 1.5 seconds to issue one command. Switching lamps starts a fresh hold. Losing the target cancels it. |
+| WaitingForRelease | Ignore every target until the pose detector confirms a lowered arm. |
+
+The demo replays three seconds of pointing in 100 ms steps. It prints one
+simulated toggle at 1500 ms. No smart plug is connected.
+
+`std::chrono::steady_clock` measures elapsed time independently of wall clock
+adjustments. Pass the capture timestamp to `update` so the tests can replay
+frames without waiting. Duplicate and older frames are ignored. A gap over
+300 ms restarts a pending hold. This provisional limit allows some variation
+around the 200 ms frame interval at our goal of five frames per second.
+
+The tracker takes a confirmed `ArmPose::Lowered` as input. Detecting that
+pose from camera images is still future work. If the arm disappears, send
+`ArmPose::Unknown` so tracking loss cannot enable a second toggle.
