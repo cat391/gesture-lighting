@@ -18,6 +18,7 @@ std::optional<std::string> GestureTracker::update(
     }
     last_frame = captured_at;
 
+    // After a toggle, wait until we see the arm lower before allowing another.
     if (state == State::WaitingForRelease) {
         if (pose == ArmPose::Lowered) {
             state = State::Idle;
@@ -25,6 +26,7 @@ std::optional<std::string> GestureTracker::update(
         return std::nullopt;
     }
 
+    // If we lose track of the arm or the target lamp, cancel the hold.
     if (pose != ArmPose::Pointing || !selected_lamp) {
         state = State::Idle;
         return std::nullopt;
@@ -38,6 +40,7 @@ std::optional<std::string> GestureTracker::update(
         return std::nullopt;
     }
 
+    // Keep waiting until the user has pointed at the same lamp for 1.5 seconds.
     if (captured_at - hold_started < required_hold) {
         return std::nullopt;
     }

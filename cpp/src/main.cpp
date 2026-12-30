@@ -7,8 +7,9 @@
 #include <iostream>
 #include <vector>
 
+// Sample run: simulate someone pointing at a lamp using fixed positions in inches.
 int main() {
-    // Sample joint positions in inches until we have live camera measurements.
+    // These example coordinates stand in for a single camera frame.
     Vector3 elbow{30, 40, 48};
     Vector3 wrist{36, 48, 48};
 
@@ -48,7 +49,7 @@ int main() {
         std::cout << "No clear target\n";
     }
 
-    // Replay the same pointing pose for three seconds without sleeping.
+    // Simulate 3 seconds of pointing in 100 ms steps.
     using namespace std::chrono_literals;
     GestureTracker tracker;
     const GestureTracker::TimePoint start{};
