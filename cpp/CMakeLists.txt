@@ -42,6 +42,7 @@ add_test(NAME simulated_lights COMMAND simulated_lights_test)
 
 # Keep the gesture demo and its tests usable on machines without OpenCV.
 find_package(OpenCV QUIET COMPONENTS core imgproc videoio
+             OPTIONAL_COMPONENTS highgui
              HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.opencv-env")
 
 if(OpenCV_FOUND)
@@ -49,6 +50,13 @@ if(OpenCV_FOUND)
     add_executable(opencv_check tests/opencv_check.cpp)
     target_link_libraries(opencv_check PRIVATE opencv_core opencv_imgproc opencv_videoio)
     add_test(NAME opencv_check COMMAND opencv_check)
+
+    if(OpenCV_highgui_FOUND)
+        add_executable(camera_viewer src/camera_viewer.cpp)
+        target_link_libraries(camera_viewer PRIVATE opencv_core opencv_imgproc opencv_videoio opencv_highgui)
+    else()
+        message(STATUS "Skipping camera_viewer because OpenCV HighGUI is missing.")
+    endif()
 else()
-    message(STATUS "Skipping opencv_check. See cpp/README.md for OpenCV setup.")
+    message(STATUS "Skipping opencv_check and camera_viewer. See cpp/README.md for OpenCV setup.")
 endif()

@@ -22,3 +22,16 @@ If OpenCV is missing, install it with Miniforge and repeat the build steps.
 ```
 
 Run `./build/opencv_check` to test image processing without opening a camera.
+
+## Single-camera viewer
+
+Requires OpenCV with HighGUI. Run from `cpp/`.
+
+```sh
+./build/camera_viewer --demo  # Synthetic preview, no camera access
+./build/camera_viewer 0       # Open camera index 0
+```
+
+Camera indices vary. Check the feed before assuming which camera you opened.
+The preview shows the index, backend, actual resolution and measured preview FPS.
+Press **Q** or **Esc** to exit. No video is saved.
