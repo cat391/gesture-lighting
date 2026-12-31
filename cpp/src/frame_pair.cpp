@@ -5,26 +5,36 @@
 using std::nullopt;
 using std::optional;
 
-optional<FramePair> match_frames(optional<CameraFrame>& left, optional<CameraFrame>& right) {
+// Pair frames that arrived within 25 ms of each other, including the limit.
+optional<FramePair> match_frames(optional<CameraFrame>& left_frame,
+                                 optional<CameraFrame>& right_frame) {
     using namespace std::chrono_literals;
+
     constexpr auto maximum_gap = 25ms;
 
-    if (!left || !right) {
+    if (!left_frame || !right_frame) {
         return nullopt;
     }
 
-    auto gap = left->received_at - right->received_at;
-    if (gap > maximum_gap) {
-        right.reset();
-        return nullopt;
-    }
-    if (gap < -maximum_gap) {
-        left.reset();
+    // A positive gap means the left frame arrived later, so the right one is older.
+    auto arrival_gap = left_frame->received_at - right_frame->received_at;
+
+    if (arrival_gap > maximum_gap) {
+        right_frame.reset();
         return nullopt;
     }
 
-    FramePair pair{std::move(*left), std::move(*right)};
-    left.reset();
-    right.reset();
+    if (arrival_gap < -maximum_gap) {
+        left_frame.reset();
+        return nullopt;
+    }
+
+    FramePair pair{std::move(*left_frame), std::move(*right_frame)};
+
+    // Moving the frames leaves both optionals engaged. Clear them so the
+    // viewer knows to fetch a fresh image from each camera.
+    left_frame.reset();
+    right_frame.reset();
+
     return pair;
 }
