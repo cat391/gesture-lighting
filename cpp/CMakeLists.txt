@@ -13,8 +13,11 @@ target_include_directories(pointing PUBLIC include)
 add_library(gesture_tracker src/gesture_tracker.cpp)
 target_include_directories(gesture_tracker PUBLIC include)
 
+add_library(simulated_lights src/simulated_lights.cpp)
+target_include_directories(simulated_lights PUBLIC include)
+
 add_executable(gesture_lighting src/main.cpp)
-target_link_libraries(gesture_lighting PRIVATE pointing gesture_tracker)
+target_link_libraries(gesture_lighting PRIVATE pointing gesture_tracker simulated_lights)
 
 enable_testing()
 add_executable(pointing_test tests/pointing_test.cpp)
@@ -32,3 +35,7 @@ add_test(NAME lamp_selection COMMAND lamp_selection_test)
 add_executable(gesture_tracker_test tests/gesture_tracker_test.cpp)
 target_link_libraries(gesture_tracker_test PRIVATE gesture_tracker)
 add_test(NAME gesture_tracker COMMAND gesture_tracker_test)
+
+add_executable(simulated_lights_test tests/simulated_lights_test.cpp)
+target_link_libraries(simulated_lights_test PRIVATE simulated_lights)
+add_test(NAME simulated_lights COMMAND simulated_lights_test)

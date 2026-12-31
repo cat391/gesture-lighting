@@ -2,6 +2,7 @@
 #include "lamp.h"
 #include "lamp_selection.h"
 #include "pointing.h"
+#include "simulated_lights.h"
 
 #include <iomanip>
 #include <iostream>
@@ -49,14 +50,25 @@ int main() {
         std::cout << "No clear target\n";
     }
 
-    // Simulate 3 seconds of pointing in 100 ms steps.
+    // Keep the tracker and lamp states alive across both gestures.
     using namespace std::chrono_literals;
     GestureTracker tracker;
+    SimulatedLights lights(lamps);
     const GestureTracker::TimePoint start{};
-    for (auto elapsed = 0ms; elapsed <= 3000ms; elapsed += 100ms) {
+
+    // Point for three seconds, lower the arm for half a second, then point again.
+    std::cout << "Simulated lighting:\n";
+    for (auto elapsed = 0ms; elapsed <= 5500ms; elapsed += 100ms) {
+        if (elapsed >= 3000ms && elapsed < 3500ms) {
+            tracker.update(start + elapsed, ArmPose::Lowered, std::nullopt);
+            continue;
+        }
+
         auto command = tracker.update(start + elapsed, ArmPose::Pointing, selected_lamp);
         if (command) {
-            std::cout << elapsed.count() << " ms: Simulated toggle for " << *command << '\n';
+            PowerState state = lights.toggle(*command);
+            std::cout << elapsed.count() << " ms: " << *command
+                      << (state == PowerState::On ? " ON" : " OFF") << '\n';
         }
     }
     return 0;

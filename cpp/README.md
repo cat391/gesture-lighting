@@ -81,8 +81,6 @@ erase that history on every frame.
 | Holding | Stay on the same lamp for 1.5 seconds to issue one command. Switching lamps starts a fresh hold. Losing the target cancels it. |
 | WaitingForRelease | Ignore every target until the pose detector confirms a lowered arm. |
 
-The demo replays three seconds of pointing in 100 ms steps. It prints one
-simulated toggle at 1500 ms. No smart plug is connected.
 
 `std::chrono::steady_clock` measures elapsed time independently of wall clock
 adjustments. Pass the capture timestamp to `update` so the tests can replay
@@ -93,3 +91,26 @@ around the 200 ms frame interval at our goal of five frames per second.
 The tracker takes a confirmed `ArmPose::Lowered` as input. Detecting that
 pose from camera images is still future work. If the arm disappears, send
 `ArmPose::Unknown` so tracking loss cannot enable a second toggle.
+
+## Simulate lamp power
+
+Run `./build/gesture_lighting` from `cpp/`. The demo points at the dresser,
+lowers the arm at 3000 ms and starts pointing again at 3500 ms.
+
+```text
+Simulated lighting:
+1500 ms: Dresser ON
+5000 ms: Dresser OFF
+```
+
+The constructor `SimulatedLights lights(lamps);` creates a map from each unique
+lamp name to its power state. Every lamp starts off on each run. The states
+live in memory and no commands go to physical devices.
+
+In `src/simulated_lights.cpp`, the reference in `PowerState& state = states.at(name);`
+lets the function change the stored value. Without the ampersand, it would
+change a temporary local copy. An unknown name throws `std::out_of_range`.
+
+The gesture tracker decides when to issue a command. Only the controller knows
+whether the lamp is on. A future smart plug controller can handle the same
+command without changing how we recognize a gesture.
