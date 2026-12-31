@@ -4,6 +4,8 @@
 #include <iostream>
 #include <limits>
 
+using std::cerr;
+
 int main() {
     const Vector3 wrist{10, 20, 30};
     const Vector3 direction{1, 0, 0};
@@ -24,7 +26,7 @@ int main() {
     for (const AngleCase& test : cases) {
         auto angle = angle_to_lamp_degrees(wrist, direction, test.lamp);
         if (!angle || !std::isfinite(*angle) || std::abs(*angle - test.expected_degrees) > 1e-9) {
-            std::cerr << test.lamp.name << " should be " << test.expected_degrees << " degrees\n";
+            cerr << test.lamp.name << " should be " << test.expected_degrees << " degrees\n";
             return 1;
         }
     }
@@ -33,7 +35,7 @@ int main() {
     if (angle_to_lamp_degrees(wrist, direction, {"At wrist", wrist}) ||
         angle_to_lamp_degrees(wrist, direction, missing) ||
         angle_to_lamp_degrees(wrist, {0, 0, 0}, cases[0].lamp)) {
-        std::cerr << "Invalid geometry should have no angle.\n";
+        cerr << "Invalid geometry should have no angle.\n";
         return 1;
     }
 

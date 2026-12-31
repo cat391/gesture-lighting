@@ -2,15 +2,20 @@
 
 #include <limits>
 
-std::optional<std::string> select_lamp(Vector3 wrist, Vector3 direction,
-                                       const std::vector<Lamp>& lamps) {
+using std::nullopt;
+using std::optional;
+using std::string;
+using std::vector;
+
+optional<string> select_lamp(Vector3 wrist, Vector3 direction,
+                             const vector<Lamp>& lamps) {
     // The closest lamp must be within 15 degrees of where you're pointing
     // and at least 5 degrees closer to your aim than the next closest lamp.
     constexpr double maximum_angle_degrees = 15.0;
     constexpr double minimum_lead_degrees = 5.0;
     constexpr double rounding_tolerance = 1e-9;
 
-    std::optional<std::string> best_name;
+    optional<string> best_name;
     double best_angle = std::numeric_limits<double>::infinity();
     double second_best_angle = std::numeric_limits<double>::infinity();
 
@@ -34,7 +39,7 @@ std::optional<std::string> select_lamp(Vector3 wrist, Vector3 direction,
     // Check the 15-degree limit after ranking because a lamp just outside it
     // can still make it unclear which lamp you're pointing at.
     if (!best_name || best_angle > maximum_angle_degrees + rounding_tolerance) {
-        return std::nullopt;
+        return nullopt;
     }
 
     // If the angles are 14 and 17 degrees, the gap is only 3 degrees.
@@ -42,7 +47,7 @@ std::optional<std::string> select_lamp(Vector3 wrist, Vector3 direction,
     // With just one valid lamp, the gap is infinite and this check passes.
     double lead = second_best_angle - best_angle;
     if (lead < minimum_lead_degrees - rounding_tolerance) {
-        return std::nullopt;
+        return nullopt;
     }
 
     return best_name;
