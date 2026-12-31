@@ -37,3 +37,12 @@ Camera indices vary. Check the feed before assuming which camera you opened.
 Dual mode shows each camera's resolution and capture FPS. It pairs frames received
 within 25 ms of each other. The gap measures arrival time, not sensor exposure time.
 Press **Q** or **Esc** to exit. No video is saved.
+
+## Camera diagnostics
+
+Run `./build/camera_diagnostics 0 1 60` to measure both cameras for 60 seconds
+after a two-second warmup. No images are saved.
+
+Skipped frames were overwritten before the app read them. Rejected frames
+missed the 25 ms pairing limit. The report shows brightness from 0 to 255
+and the 95th percentile (p95) of frame intervals and matched arrival gaps.

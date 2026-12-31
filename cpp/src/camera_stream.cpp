@@ -34,6 +34,7 @@ void CameraStream::capture() {
 
     try {
         auto sample_start = Clock::now();
+        std::uint64_t sequence = 0;
         int count = 0;
         double fps = 0;
 
@@ -44,6 +45,7 @@ void CameraStream::capture() {
             }
 
             frame.received_at = Clock::now();
+            frame.sequence = ++sequence;
             ++count;
             std::chrono::duration<double> elapsed = frame.received_at - sample_start;
 

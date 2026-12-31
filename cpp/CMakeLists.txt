@@ -60,6 +60,16 @@ if(OpenCV_FOUND)
     target_link_libraries(frame_pair_test PRIVATE camera_stream)
     add_test(NAME frame_pair COMMAND frame_pair_test)
 
+    add_library(camera_stats src/camera_stats.cpp)
+    target_link_libraries(camera_stats PUBLIC camera_stream opencv_imgproc)
+
+    add_executable(camera_diagnostics src/camera_diagnostics.cpp)
+    target_link_libraries(camera_diagnostics PRIVATE camera_stats)
+
+    add_executable(camera_stats_test tests/camera_stats_test.cpp)
+    target_link_libraries(camera_stats_test PRIVATE camera_stats)
+    add_test(NAME camera_stats COMMAND camera_stats_test)
+
     if(OpenCV_highgui_FOUND)
         add_executable(camera_viewer src/camera_viewer.cpp)
         target_link_libraries(camera_viewer PRIVATE camera_stream opencv_imgproc opencv_highgui)

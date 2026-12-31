@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -15,6 +16,9 @@ struct CameraFrame {
     std::chrono::steady_clock::time_point received_at;
     // The capture rate stays at zero until the first second of measurements.
     double fps = 0;
+
+    // A gap in these numbers means the worker replaced a frame before we read it.
+    std::uint64_t sequence = 0;
 };
 
 // Read frames in the background so the preview can always pick up the newest one.
