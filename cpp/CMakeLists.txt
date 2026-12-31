@@ -39,3 +39,16 @@ add_test(NAME gesture_tracker COMMAND gesture_tracker_test)
 add_executable(simulated_lights_test tests/simulated_lights_test.cpp)
 target_link_libraries(simulated_lights_test PRIVATE simulated_lights)
 add_test(NAME simulated_lights COMMAND simulated_lights_test)
+
+# Keep the gesture demo and its tests usable on machines without OpenCV.
+find_package(OpenCV QUIET COMPONENTS core imgproc videoio
+             HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.opencv-env")
+
+if(OpenCV_FOUND)
+    message(STATUS "Found OpenCV ${OpenCV_VERSION}")
+    add_executable(opencv_check tests/opencv_check.cpp)
+    target_link_libraries(opencv_check PRIVATE opencv_core opencv_imgproc opencv_videoio)
+    add_test(NAME opencv_check COMMAND opencv_check)
+else()
+    message(STATUS "Skipping opencv_check. See cpp/README.md for OpenCV setup.")
+endif()

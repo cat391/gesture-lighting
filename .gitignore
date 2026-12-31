@@ -10,3 +10,6 @@ __pycache__/
 
 # Keep simulation notes local.
 /simulation/README.md
+
+# Local coding instructions
+AGENTS.md
