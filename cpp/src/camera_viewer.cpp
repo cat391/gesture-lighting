@@ -19,6 +19,7 @@ constexpr int width = 1280;
 constexpr int height = 720;
 const string window_name = "Gesture Lighting";
 
+// Draw the video source, resolution, and frame rate across the top of the frame.
 void draw_status(cv::Mat& frame, const string& source, const string& fps) {
     string resolution = to_string(frame.cols) + " x " + to_string(frame.rows);
     string status = source + "   |   " + resolution + "   |   " + fps;
@@ -27,6 +28,7 @@ void draw_status(cv::Mat& frame, const string& source, const string& fps) {
                 cv::Scalar::all(255), 1, cv::LINE_AA);
 }
 
+// Check whether the preview window is hidden or has already been destroyed.
 bool window_closed() {
     try {
         return cv::getWindowProperty(window_name, cv::WND_PROP_VISIBLE) == 0;
@@ -39,6 +41,8 @@ bool window_closed() {
     }
 }
 
+// Use this preview during development to check the camera feed and measure frame rate.
+// The 90-frame demo lets you test the viewer without a camera.
 int preview(cv::VideoCapture& camera, const string& source, bool demo) {
     using namespace std::chrono_literals;
     cv::Mat frame;
