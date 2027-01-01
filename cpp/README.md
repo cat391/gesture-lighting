@@ -23,6 +23,16 @@ If OpenCV is missing, install it with Miniforge and repeat the build steps.
 
 Run `./build/opencv_check` to test image processing without opening a camera.
 
+## Pose model check
+
+Requires OpenCV DNN. Download the two [OpenCV Zoo](https://github.com/opencv/opencv_zoo)
+MediaPipe models into `build/models` and run them on blank inputs without a camera.
+
+```sh
+cmake --build build --target fetch_pose_models
+./build/pose_check build/models
+```
+
 ## Camera viewer
 
 Requires OpenCV with HighGUI. Run from `cpp/`.

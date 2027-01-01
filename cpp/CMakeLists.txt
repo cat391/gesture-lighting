@@ -42,7 +42,7 @@ add_test(NAME simulated_lights COMMAND simulated_lights_test)
 
 # Keep the gesture demo and its tests usable on machines without OpenCV.
 find_package(OpenCV QUIET COMPONENTS core imgproc videoio
-             OPTIONAL_COMPONENTS highgui
+             OPTIONAL_COMPONENTS highgui dnn
              HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.opencv-env")
 
 if(OpenCV_FOUND)
@@ -50,6 +50,26 @@ if(OpenCV_FOUND)
     add_executable(opencv_check tests/opencv_check.cpp)
     target_link_libraries(opencv_check PRIVATE opencv_core opencv_imgproc opencv_videoio)
     add_test(NAME opencv_check COMMAND opencv_check)
+
+    if(OpenCV_dnn_FOUND)
+        add_library(pose_models src/pose_models.cpp)
+        target_include_directories(pose_models PUBLIC include)
+        target_link_libraries(pose_models PUBLIC opencv_dnn)
+
+        # Keep ordinary builds offline. Fetch the models once when needed.
+        set(model_dir "${CMAKE_CURRENT_BINARY_DIR}/models")
+        add_custom_target(fetch_pose_models
+            COMMAND "${CMAKE_COMMAND}" "-DMODEL_DIR=${model_dir}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/download_pose_models.cmake"
+            VERBATIM)
+
+        add_executable(pose_check tests/pose_check.cpp)
+        target_link_libraries(pose_check PRIVATE pose_models)
+        add_test(NAME pose_check COMMAND pose_check "${model_dir}")
+        set_tests_properties(pose_check PROPERTIES SKIP_RETURN_CODE 77)
+    else()
+        message(STATUS "Skipping pose_check because OpenCV DNN is missing.")
+    endif()
 
     find_package(Threads REQUIRED)
     add_library(camera_stream src/camera_stream.cpp src/frame_pair.cpp)
