@@ -23,7 +23,19 @@ void CameraStats::record(const CameraFrame& frame) {
     // Average grayscale brightness runs from 0 (black) to 255 (white).
     cv::Mat grayscale;
     cv::cvtColor(frame.image, grayscale, cv::COLOR_BGR2GRAY);
-    brightness.push_back(cv::mean(grayscale)[0]);
+
+    // Two images can have the same average brightness but very different shadows.
+    cv::Scalar mean_brightness;
+    cv::Scalar contrast;
+    cv::meanStdDev(grayscale, mean_brightness, contrast);
+
+    brightness.push_back(mean_brightness[0]);
+    total_contrast += contrast[0];
+
+    // Use the same cutoff in every run so we can compare how much of the room goes dark.
+    constexpr int dark_threshold = 16;
+    int dark_pixels = cv::countNonZero(grayscale < dark_threshold);
+    total_dark_percent += 100.0 * dark_pixels / grayscale.total();
 }
 
 // Sort a copy so the original measurements stay in the order they arrived.

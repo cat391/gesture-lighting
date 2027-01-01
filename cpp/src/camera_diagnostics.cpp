@@ -63,7 +63,9 @@ void print_camera(int index, const CameraStats& stats, double seconds,
     }
 
     if (!stats.brightness.empty()) {
-        cout << "  Mean brightness: " << summarize(stats.brightness).mean << " / 255\n";
+        cout << "  Mean brightness: " << summarize(stats.brightness).mean << " / 255\n"
+             << "  Mean contrast: " << stats.total_contrast / stats.frames_read << '\n'
+             << "  Near-black pixels: " << stats.total_dark_percent / stats.frames_read << "%\n";
     }
 }
 

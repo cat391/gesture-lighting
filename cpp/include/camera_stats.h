@@ -14,6 +14,10 @@ struct CameraStats {
     std::vector<double> intervals_ms;
     std::vector<double> brightness;
 
+    // Average these across frames once the lighting test finishes.
+    double total_contrast = 0;
+    double total_dark_percent = 0;
+
 private:
     std::uint64_t last_sequence = 0;
     std::chrono::steady_clock::time_point last_arrival;

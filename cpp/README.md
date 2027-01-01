@@ -46,3 +46,8 @@ after a two-second warmup. No images are saved.
 Skipped frames were overwritten before the app read them. Rejected frames
 missed the 25 ms pairing limit. The report shows brightness from 0 to 255
 and the 95th percentile (p95) of frame intervals and matched arrival gaps.
+
+For a lighting comparison, keep the cameras and screen brightness fixed.
+Repeat the same run under normal lighting, each lamp alone, and all lights off.
+Contrast is the standard deviation of grayscale values within a frame.
+Near-black pixels have values below 16 on the 0–255 scale.
