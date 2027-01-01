@@ -1,3 +1,4 @@
+#include "pose_input.h"
 #include "pose_models.h"
 
 #include <iostream>
@@ -11,10 +12,9 @@ using std::string;
 using std::vector;
 using Shape = vector<int>;
 
-// A blank input exercises the network without needing a camera or a person.
+// Check that the network accepts the prepared image and returns usable arrays.
 static void check_model(const string& name, cv::dnn::Net& model,
-                        const Shape& input_shape, const vector<Shape>& expected_shapes) {
-    const cv::Mat input(input_shape, CV_32F, cv::Scalar(0));
+                        const cv::Mat& input, const vector<Shape>& expected_shapes) {
     const auto outputs = run_model(model, input);
 
     if (outputs.size() != expected_shapes.size()) {
@@ -50,10 +50,14 @@ int main(int argc, char* argv[]) {
 
         PoseModels models(directory);
 
-        // The detector stores RGB in separate planes. The landmarker groups RGB per pixel.
-        check_model("Person detector", models.person_detector, {1, 3, 224, 224},
+        const cv::Mat frame(720, 1280, CV_8UC3, cv::Scalar(20, 60, 100));
+        const auto detector = prepare_detector_input(frame);
+        check_model("Person detector", models.person_detector, detector.tensor,
                     {{1, 2254, 12}, {1, 2254, 1}});
-        check_model("Pose landmarker", models.pose_landmarker, {1, 256, 256, 3},
+
+        // There is no person in this test image, so supply the two crop points ourselves.
+        const auto landmarks = prepare_landmark_input(frame, {640, 360}, {640, 60});
+        check_model("Pose landmarker", models.pose_landmarker, landmarks.tensor,
                     {{1, 195}, {1, 1}, {1, 256, 256, 1}, {1, 64, 64, 39}, {1, 117}});
     } catch (const std::exception& failure) {
         cerr << failure.what() << '\n';

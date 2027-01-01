@@ -52,9 +52,13 @@ if(OpenCV_FOUND)
     add_test(NAME opencv_check COMMAND opencv_check)
 
     if(OpenCV_dnn_FOUND)
-        add_library(pose_models src/pose_models.cpp)
+        add_library(pose_models src/pose_models.cpp src/pose_input.cpp)
         target_include_directories(pose_models PUBLIC include)
-        target_link_libraries(pose_models PUBLIC opencv_dnn)
+        target_link_libraries(pose_models PUBLIC opencv_dnn PRIVATE opencv_imgproc)
+
+        add_executable(pose_input_test tests/pose_input_test.cpp)
+        target_link_libraries(pose_input_test PRIVATE pose_models)
+        add_test(NAME pose_input COMMAND pose_input_test)
 
         # Keep ordinary builds offline. Fetch the models once when needed.
         set(model_dir "${CMAKE_CURRENT_BINARY_DIR}/models")
