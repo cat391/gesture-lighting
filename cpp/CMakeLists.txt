@@ -68,6 +68,13 @@ if(OpenCV_FOUND)
     target_link_libraries(image_quality_test PRIVATE image_quality)
     add_test(NAME image_quality COMMAND image_quality_test)
 
+    add_library(gain_controller src/gain_controller.cpp)
+    target_link_libraries(gain_controller PUBLIC image_quality)
+
+    add_executable(gain_controller_test tests/gain_controller_test.cpp)
+    target_link_libraries(gain_controller_test PRIVATE gain_controller)
+    add_test(NAME gain_controller COMMAND gain_controller_test)
+
     add_library(camera_stats src/camera_stats.cpp)
     target_link_libraries(camera_stats PUBLIC camera_stream PRIVATE image_quality)
 
