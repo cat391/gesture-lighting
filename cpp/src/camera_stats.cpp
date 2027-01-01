@@ -1,6 +1,5 @@
 #include "camera_stats.h"
-
-#include <opencv2/imgproc.hpp>
+#include "image_quality.h"
 
 #include <algorithm>
 #include <numeric>
@@ -8,6 +7,9 @@
 
 // Measure every frame we pick up, including frames that won't find a partner.
 void CameraStats::record(const CameraFrame& frame) {
+    // Check the image before counting this frame in the run.
+    ImageQuality quality = analyze_image_quality(frame.image);
+
     if (frames_read > 0) {
         frames_skipped += frame.sequence - last_sequence - 1;
 
@@ -20,22 +22,9 @@ void CameraStats::record(const CameraFrame& frame) {
     resolution = frame.image.size();
     ++frames_read;
 
-    // Average grayscale brightness runs from 0 (black) to 255 (white).
-    cv::Mat grayscale;
-    cv::cvtColor(frame.image, grayscale, cv::COLOR_BGR2GRAY);
-
-    // Two images can have the same average brightness but very different shadows.
-    cv::Scalar mean_brightness;
-    cv::Scalar contrast;
-    cv::meanStdDev(grayscale, mean_brightness, contrast);
-
-    brightness.push_back(mean_brightness[0]);
-    total_contrast += contrast[0];
-
-    // Use the same cutoff in every run so we can compare how much of the room goes dark.
-    constexpr int dark_threshold = 16;
-    int dark_pixels = cv::countNonZero(grayscale < dark_threshold);
-    total_dark_percent += 100.0 * dark_pixels / grayscale.total();
+    brightness.push_back(quality.brightness);
+    total_contrast += quality.contrast;
+    total_dark_percent += quality.dark_percent;
 }
 
 // Sort a copy so the original measurements stay in the order they arrived.

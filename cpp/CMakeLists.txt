@@ -60,8 +60,16 @@ if(OpenCV_FOUND)
     target_link_libraries(frame_pair_test PRIVATE camera_stream)
     add_test(NAME frame_pair COMMAND frame_pair_test)
 
+    add_library(image_quality src/image_quality.cpp)
+    target_include_directories(image_quality PUBLIC include)
+    target_link_libraries(image_quality PUBLIC opencv_core PRIVATE opencv_imgproc)
+
+    add_executable(image_quality_test tests/image_quality_test.cpp)
+    target_link_libraries(image_quality_test PRIVATE image_quality)
+    add_test(NAME image_quality COMMAND image_quality_test)
+
     add_library(camera_stats src/camera_stats.cpp)
-    target_link_libraries(camera_stats PUBLIC camera_stream opencv_imgproc)
+    target_link_libraries(camera_stats PUBLIC camera_stream PRIVATE image_quality)
 
     add_executable(camera_diagnostics src/camera_diagnostics.cpp)
     target_link_libraries(camera_diagnostics PRIVATE camera_stats)
