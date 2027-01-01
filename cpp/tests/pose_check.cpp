@@ -1,3 +1,4 @@
+#include "pose.h"
 #include "pose_input.h"
 #include "pose_models.h"
 
@@ -59,6 +60,10 @@ int main(int argc, char* argv[]) {
         const auto landmarks = prepare_landmark_input(frame, {640, 360}, {640, 60});
         check_model("Pose landmarker", models.pose_landmarker, landmarks.tensor,
                     {{1, 195}, {1, 1}, {1, 256, 256, 1}, {1, 64, 64, 39}, {1, 117}});
+
+        if (estimate_pose(models, frame)) {
+            throw runtime_error("A solid color should not produce a pose.");
+        }
     } catch (const std::exception& failure) {
         cerr << failure.what() << '\n';
         return 1;
