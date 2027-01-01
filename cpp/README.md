@@ -38,6 +38,10 @@ Dual mode shows each camera's resolution and capture FPS. It pairs frames receiv
 within 25 ms of each other. The gap measures arrival time, not sensor exposure time.
 Press **Q** or **Esc** to exit. No video is saved.
 
+On macOS with two Logitech C270s, run `./build/camera_viewer 0 1 --adaptive`
+to adjust gain independently. The viewer shows measured brightness and gain.
+Use Q, Esc or Ctrl+C to exit and restore the original camera settings.
+
 ## Camera diagnostics
 
 Run `./build/camera_diagnostics 0 1 60` to measure both cameras for 60 seconds

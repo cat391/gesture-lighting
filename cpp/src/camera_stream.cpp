@@ -9,8 +9,8 @@ using std::to_string;
 using Clock = std::chrono::steady_clock;
 
 // Open the requested camera, ask for 720p, and start reading frames in the background.
-CameraStream::CameraStream(int index) : index(index) {
-    if (!camera.open(index)) {
+CameraStream::CameraStream(int index, int backend) : index(index) {
+    if (!camera.open(index, backend)) {
         throw runtime_error("Cannot open camera " + to_string(index));
     }
 

@@ -75,6 +75,13 @@ if(OpenCV_FOUND)
     target_link_libraries(gain_controller_test PRIVATE gain_controller)
     add_test(NAME gain_controller COMMAND gain_controller_test)
 
+    add_library(gain_session src/gain_session.cpp)
+    target_link_libraries(gain_session PUBLIC gain_controller)
+
+    add_executable(gain_session_test tests/gain_session_test.cpp)
+    target_link_libraries(gain_session_test PRIVATE gain_session)
+    add_test(NAME gain_session COMMAND gain_session_test)
+
     add_library(camera_stats src/camera_stats.cpp)
     target_link_libraries(camera_stats PUBLIC camera_stream PRIVATE image_quality)
 
@@ -87,7 +94,18 @@ if(OpenCV_FOUND)
 
     if(OpenCV_highgui_FOUND)
         add_executable(camera_viewer src/camera_viewer.cpp)
-        target_link_libraries(camera_viewer PRIVATE camera_stream opencv_imgproc opencv_highgui)
+        target_link_libraries(camera_viewer PRIVATE camera_stream gain_session opencv_imgproc opencv_highgui)
+
+        if(APPLE)
+            enable_language(OBJCXX)
+            target_sources(camera_viewer PRIVATE src/mac_camera_gain.mm)
+            set_target_properties(camera_viewer PROPERTIES OBJCXX_STANDARD 17)
+            target_compile_options(camera_viewer PRIVATE
+                $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>
+                $<$<COMPILE_LANGUAGE:OBJCXX>:-Wno-deprecated-declarations>)
+            target_link_libraries(camera_viewer PRIVATE "-framework AVFoundation"
+                "-framework Foundation" "-framework IOKit" "-framework CoreFoundation")
+        endif()
     else()
         message(STATUS "Skipping camera_viewer because OpenCV HighGUI is missing.")
     endif()

@@ -1,4 +1,9 @@
 #include "frame_pair.h"
+#include "gain_session.h"
+
+#ifdef __APPLE__
+#include "mac_camera_gain.h"
+#endif
 
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
@@ -9,6 +14,7 @@
 #include <chrono>
 #include <csignal>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -130,10 +136,53 @@ cv::Mat preview_panel(const CameraFrame& frame, int index) {
     return panel;
 }
 
+// Sample the full frame before drawing labels. Each camera adjusts independently.
+class PreviewGain {
+public:
+    explicit PreviewGain(GainDevice& device) : session(device) {}
+
+    // Leave time for the previous USB request to affect the image.
+    void measure(const CameraFrame& frame, int index) {
+        using namespace std::chrono_literals;
+
+        if (frame.received_at < next_sample) {
+            return;
+        }
+
+        ImageQuality quality = analyze_image_quality(frame.image);
+        auto request = session.update(quality, frame.received_at);
+        next_sample = frame.received_at + 250ms;
+
+        label = cv::format("Gain %d   Brightness %.1f", session.reported_gain(), quality.brightness);
+        if (request) {
+            cout << "Camera " << index << "   " << label << "   Requesting " << *request << std::endl;
+        }
+    }
+
+    GainSession session;
+    string label = "Measuring light...";
+
+private:
+    Clock::time_point next_sample{};
+};
+
+// Draw on the resized panel so the labels stay out of the original frame.
+void draw_gain(cv::Mat& panel, const string& label) {
+    cv::rectangle(panel, {0, 288, 375, 34}, cv::Scalar::all(0), cv::FILLED);
+    cv::putText(panel, label, {12, 312}, cv::FONT_HERSHEY_SIMPLEX, 0.65,
+                cv::Scalar::all(255), 1, cv::LINE_AA);
+}
+
 // Show both images together with the time between their arrivals.
-void show_pair(const FramePair& pair, int left_index, int right_index, double gap_ms) {
+void show_pair(const FramePair& pair, int left_index, int right_index, double gap_ms,
+               const optional<PreviewGain>& left_gain, const optional<PreviewGain>& right_gain) {
     cv::Mat left_panel = preview_panel(pair.left, left_index);
     cv::Mat right_panel = preview_panel(pair.right, right_index);
+
+    if (left_gain && right_gain) {
+        draw_gain(left_panel, left_gain->label);
+        draw_gain(right_panel, right_gain->label);
+    }
 
     cv::Mat combined;
     cv::hconcat(left_panel, right_panel, combined);
@@ -147,15 +196,38 @@ void show_pair(const FramePair& pair, int left_index, int right_index, double ga
 }
 
 // Each camera reads on its own thread. The main thread matches frames and updates the window.
-int preview_pair(int left_index, int right_index) {
+int preview_pair(int left_index, int right_index, bool adaptive) {
     using namespace std::chrono_literals;
 
-    CameraStream left_camera(left_index);
-    CameraStream right_camera(right_index);
+    // Validate both camera identities before changing either one.
+    std::unique_ptr<GainDevice> left_device, right_device;
+    int backend = cv::CAP_ANY;
+    if (adaptive) {
+#ifdef __APPLE__
+        left_device = open_mac_camera_gain(left_index);
+        right_device = open_mac_camera_gain(right_index);
+        backend = cv::CAP_AVFOUNDATION;
+#else
+        throw std::runtime_error("Adaptive gain currently requires macOS and two C270s.");
+#endif
+    }
+
+    CameraStream left_camera(left_index, backend);
+    CameraStream right_camera(right_index, backend);
+
+    // Sessions go out of scope before the streams and their USB interfaces.
+    optional<PreviewGain> left_gain, right_gain;
+    if (adaptive) {
+        left_gain.emplace(*left_device);
+        right_gain.emplace(*right_device);
+    }
+
     optional<CameraFrame> left_frame;
     optional<CameraFrame> right_frame;
 
+    // Ignore startup frames while the cameras begin streaming.
     auto last_pair_time = Clock::now();
+    auto warmup_end = last_pair_time + 2s;
     auto sample_start = last_pair_time;
     int pair_count = 0;
     double total_gap_ms = 0;
@@ -181,7 +253,12 @@ int preview_pair(int left_index, int right_index) {
             // For the preview we only care how far apart the frames arrived.
             auto arrival_gap = pair->left.received_at - pair->right.received_at;
             std::chrono::duration<double, std::milli> gap_ms = std::chrono::abs(arrival_gap);
-            show_pair(*pair, left_index, right_index, gap_ms.count());
+            if (adaptive && now >= warmup_end) {
+                left_gain->measure(pair->left, left_index);
+                right_gain->measure(pair->right, right_index);
+            }
+
+            show_pair(*pair, left_index, right_index, gap_ms.count(), left_gain, right_gain);
 
             // A camera can deliver more frames than we can match with its partner.
             ++pair_count;
@@ -197,6 +274,11 @@ int preview_pair(int left_index, int right_index) {
                      << cv::format(" | %.1f pairs/s | mean gap %.1f ms", pairs_per_second, mean_gap_ms)
                      << std::endl;
 
+                if (adaptive && now >= warmup_end) {
+                    cout << "Left: " << left_gain->label << " | Right: " << right_gain->label
+                         << std::endl;
+                }
+
                 sample_start = now;
                 pair_count = 0;
                 total_gap_ms = 0;
@@ -207,9 +289,19 @@ int preview_pair(int left_index, int right_index) {
         }
 
         if (should_exit(2)) {
-            return 0;
+            break;
         }
     }
+
+    if (adaptive) {
+        bool left_restored = left_gain->session.close();
+        bool right_restored = right_gain->session.close();
+        if (!left_restored || !right_restored) {
+            return 1;
+        }
+        cout << "Restored both cameras." << std::endl;
+    }
+    return 0;
 }
 
 // Require the whole argument to be a camera number so a typo like "1x" can't open camera 1.
@@ -228,15 +320,17 @@ int camera_index(std::string_view argument) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const string usage = "Usage: camera_viewer <index> [second index] or camera_viewer --demo\n";
+    const string usage = "Usage: camera_viewer <index> [second index [--adaptive]] or camera_viewer --demo\n";
+    bool adaptive = argc == 4 && std::string_view(argv[3]) == "--adaptive";
 
-    if (argc != 2 && argc != 3) {
+    if (argc != 2 && argc != 3 && !adaptive) {
         cerr << usage;
         return 1;
     }
 
     // Let the capture threads finish their current reads when Ctrl+C is pressed.
     std::signal(SIGINT, [](int) { interrupted = true; });
+    std::signal(SIGTERM, [](int) { interrupted = true; });
 
     std::string_view argument = argv[1];
     cv::VideoCapture camera;
@@ -248,7 +342,7 @@ int main(int argc, char** argv) {
 
         int index = camera_index(argument);
 
-        if (argc == 3) {
+        if (argc >= 3) {
             int second_index = camera_index(argv[2]);
 
             if (index == second_index) {
@@ -256,7 +350,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
-            return preview_pair(index, second_index);
+            return preview_pair(index, second_index, adaptive);
         }
 
         if (!camera.open(index)) {

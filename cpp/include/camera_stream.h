@@ -24,7 +24,7 @@ struct CameraFrame {
 // Read frames in the background so the preview can always pick up the newest one.
 class CameraStream {
 public:
-    explicit CameraStream(int index);
+    explicit CameraStream(int index, int backend = cv::CAP_ANY);
     ~CameraStream();
 
     // Each frame can be taken once. An empty result means no new frame yet.
