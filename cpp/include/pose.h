@@ -46,3 +46,12 @@ std::optional<Pose> decode_pose(const PoseInput& input, const std::vector<cv::Ma
 
 // Follow the strongest person detection. An empty result means no usable pose this frame.
 std::optional<Pose> estimate_pose(PoseModels& models, const cv::Mat& frame);
+
+// Left and right refer to camera views. Either camera can lose sight of the person.
+struct PosePair {
+    std::optional<Pose> left;
+    std::optional<Pose> right;
+};
+
+// Use the two original images from one matched pair.
+PosePair estimate_pose_pair(PoseModels& models, const cv::Mat& left, const cv::Mat& right);

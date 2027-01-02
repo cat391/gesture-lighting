@@ -61,8 +61,10 @@ int main(int argc, char* argv[]) {
         check_model("Pose landmarker", models.pose_landmarker, landmarks.tensor,
                     {{1, 195}, {1, 1}, {1, 256, 256, 1}, {1, 64, 64, 39}, {1, 117}});
 
-        if (estimate_pose(models, frame)) {
-            throw runtime_error("A solid color should not produce a pose.");
+        const cv::Mat dark_frame = cv::Mat::zeros(360, 640, CV_8UC3);
+        const auto poses = estimate_pose_pair(models, frame, dark_frame);
+        if (poses.left || poses.right) {
+            throw runtime_error("Solid colors should not produce a pose in either view.");
         }
     } catch (const std::exception& failure) {
         cerr << failure.what() << '\n';

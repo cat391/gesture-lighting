@@ -119,6 +119,11 @@ int preview(cv::VideoCapture& camera, const string& source, bool demo) {
 }
 
 #ifdef HAVE_POSE
+// Use the same confidence label in the single and paired previews.
+string pose_label(const optional<Pose>& pose) {
+    return pose ? cv::format("Pose %.0f%%", pose->confidence * 100) : "No pose detected";
+}
+
 // Inference can take longer than a camera frame. Use the newest frame each time
 // so the skeleton follows the person instead of falling further behind.
 int preview_pose(int index, const string& model_directory) {
@@ -150,10 +155,8 @@ int preview_pose(int index, const string& model_directory) {
 
         // Keep predictions tied to this image. A missed detection clears the skeleton.
         const auto pose = estimate_pose(models, frame->image);
-        string status = "No pose detected";
         if (pose) {
             draw_skeleton(frame->image, *pose);
-            status = cv::format("Pose %.0f%%", pose->confidence * 100);
             ++pose_count;
         }
 
@@ -170,7 +173,7 @@ int preview_pose(int index, const string& model_directory) {
             pose_count = 0;
         }
 
-        draw_status(frame->image, source, fps + "   |   " + status);
+        draw_status(frame->image, source, fps + "   |   " + pose_label(pose));
         cv::imshow(window_name, frame->image);
         if (should_exit(1)) {
             break;
@@ -183,21 +186,25 @@ int preview_pose(int index, const string& model_directory) {
 
 // Use the original image size in the label, even when we shrink the preview.
 string camera_label(const CameraFrame& frame, int index) {
-    string label = cv::format("Camera %d   %d x %d", index, frame.image.cols, frame.image.rows);
-    label += frame.fps > 0 ? cv::format("   %.1f FPS", frame.fps) : "   Measuring FPS";
+    string label = cv::format("Camera %d  %dx%d", index, frame.image.cols, frame.image.rows);
+    label += frame.fps > 0 ? cv::format("  %.1f FPS", frame.fps) : "  -- FPS";
     return label;
 }
 
 // Resize a separate image so the original frame stays available at full resolution.
-cv::Mat preview_panel(const CameraFrame& frame, int index) {
+cv::Mat preview_panel(const CameraFrame& frame, int index, const string& pose_status) {
     cv::Mat panel;
     cv::resize(frame.image, panel, {640, 360}, 0, 0, cv::INTER_AREA);
 
     // Draw a dark outline first so the white text stays readable against bright walls.
     string label = camera_label(frame, index);
-    cv::putText(panel, label, {12, 28}, cv::FONT_HERSHEY_SIMPLEX, 0.65,
+    if (!pose_status.empty()) {
+        label += "  |  " + pose_status;
+    }
+
+    cv::putText(panel, label, {12, 28}, cv::FONT_HERSHEY_SIMPLEX, 0.60,
                 cv::Scalar::all(0), 4, cv::LINE_AA);
-    cv::putText(panel, label, {12, 28}, cv::FONT_HERSHEY_SIMPLEX, 0.65,
+    cv::putText(panel, label, {12, 28}, cv::FONT_HERSHEY_SIMPLEX, 0.60,
                 cv::Scalar::all(255), 1, cv::LINE_AA);
 
     return panel;
@@ -240,11 +247,43 @@ void draw_gain(cv::Mat& panel, const string& label) {
                 cv::Scalar::all(255), 1, cv::LINE_AA);
 }
 
-// Show both images together with the time between their arrivals.
-void show_pair(const FramePair& pair, int left_index, int right_index, double gap_ms,
-               const optional<PreviewGain>& left_gain, const optional<PreviewGain>& right_gain) {
-    cv::Mat left_panel = preview_panel(pair.left, left_index);
-    cv::Mat right_panel = preview_panel(pair.right, right_index);
+// Keep each camera's label separate from the number of pairs processed per second.
+struct PairStatus {
+    string left_pose;
+    string right_pose;
+    string rate;
+    int left_count = 0;
+    int right_count = 0;
+    int both_count = 0;
+};
+
+#ifdef HAVE_POSE
+// Update both labels on every pair. A missed detection on one side shouldn't
+// clear the other skeleton or leave an old confidence score on screen.
+void overlay_poses(FramePair& pair, const PosePair& poses, PairStatus& status) {
+    status.left_pose = pose_label(poses.left);
+    status.right_pose = pose_label(poses.right);
+
+    if (poses.left) {
+        draw_skeleton(pair.left.image, *poses.left);
+        ++status.left_count;
+    }
+    if (poses.right) {
+        draw_skeleton(pair.right.image, *poses.right);
+        ++status.right_count;
+    }
+    if (poses.left && poses.right) {
+        ++status.both_count;
+    }
+}
+#endif
+
+// Combine both previews with their capture timing and the processed pair rate.
+cv::Mat pair_preview(const FramePair& pair, int left_index, int right_index, double gap_ms,
+                     const optional<PreviewGain>& left_gain, const optional<PreviewGain>& right_gain,
+                     const PairStatus& status) {
+    cv::Mat left_panel = preview_panel(pair.left, left_index, status.left_pose);
+    cv::Mat right_panel = preview_panel(pair.right, right_index, status.right_pose);
 
     if (left_gain && right_gain) {
         draw_gain(left_panel, left_gain->label);
@@ -255,16 +294,35 @@ void show_pair(const FramePair& pair, int left_index, int right_index, double ga
     cv::hconcat(left_panel, right_panel, combined);
 
     string timing = cv::format("Arrival gap: %.1f ms", gap_ms);
-    cv::rectangle(combined, {0, 326, 290, 34}, cv::Scalar::all(0), cv::FILLED);
+    if (!status.rate.empty()) {
+        timing += "   |   " + status.rate;
+    }
+    const int width = status.rate.empty() ? 290 : 540;
+    cv::rectangle(combined, {0, 326, width, 34}, cv::Scalar::all(0), cv::FILLED);
     cv::putText(combined, timing, {12, 350}, cv::FONT_HERSHEY_SIMPLEX, 0.65,
                 cv::Scalar::all(255), 1, cv::LINE_AA);
 
-    cv::imshow(window_name, combined);
+    return combined;
 }
 
 // Each camera reads on its own thread. The main thread matches frames and updates the window.
-int preview_pair(int left_index, int right_index, bool adaptive) {
+int preview_pair(int left_index, int right_index, bool adaptive,
+                 const optional<string>& model_directory) {
     using namespace std::chrono_literals;
+
+    // Check the model files before opening either camera or changing its gain.
+    PairStatus status;
+#ifdef HAVE_POSE
+    optional<PoseModels> models;
+    if (model_directory) {
+        models.emplace(*model_directory);
+        status.rate = "Measuring pairs/s";
+    }
+#else
+    if (model_directory) {
+        throw std::runtime_error("Pose preview requires OpenCV DNN.");
+    }
+#endif
 
     // Validate both camera identities before changing either one.
     std::unique_ptr<GainDevice> left_device, right_device;
@@ -292,7 +350,7 @@ int preview_pair(int left_index, int right_index, bool adaptive) {
     optional<CameraFrame> left_frame;
     optional<CameraFrame> right_frame;
 
-    // Ignore startup frames while the cameras begin streaming.
+    // Wait for both streams to settle before adjusting gain.
     auto last_pair_time = Clock::now();
     auto warmup_end = last_pair_time + 2s;
     auto sample_start = last_pair_time;
@@ -325,11 +383,21 @@ int preview_pair(int left_index, int right_index, bool adaptive) {
                 right_gain->measure(pair->right, right_index);
             }
 
-            show_pair(*pair, left_index, right_index, gap_ms.count(), left_gain, right_gain);
+#ifdef HAVE_POSE
+            if (models) {
+                // Use the matched, full-resolution images before any labels are drawn.
+                const auto poses = estimate_pose_pair(*models, pair->left.image, pair->right.image);
+                overlay_poses(*pair, poses, status);
+            }
+#endif
+            const auto preview = pair_preview(*pair, left_index, right_index, gap_ms.count(),
+                                              left_gain, right_gain, status);
+            cv::imshow(window_name, preview);
 
             // A camera can deliver more frames than we can match with its partner.
             ++pair_count;
             total_gap_ms += gap_ms.count();
+            now = Clock::now();
             std::chrono::duration<double> elapsed = now - sample_start;
 
             if (elapsed >= 1s) {
@@ -340,6 +408,15 @@ int preview_pair(int left_index, int right_index, bool adaptive) {
                      << " | " << camera_label(pair->right, right_index)
                      << cv::format(" | %.1f pairs/s | mean gap %.1f ms", pairs_per_second, mean_gap_ms)
                      << std::endl;
+
+                if (model_directory) {
+                    cout << "Pose detections in " << pair_count << " pairs"
+                         << " | Left " << status.left_count << " | Right " << status.right_count
+                         << " | Both " << status.both_count << std::endl;
+
+                    status = {};
+                    status.rate = cv::format("%.1f pairs/s", pairs_per_second);
+                }
 
                 if (adaptive && now >= warmup_end) {
                     cout << "Left: " << left_gain->label << " | Right: " << right_gain->label
@@ -387,13 +464,11 @@ int camera_index(std::string_view argument) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const string usage = "Usage: camera_viewer <index> [second index [--adaptive]]\n"
-                         "       camera_viewer <index> --pose <model-directory>\n"
+    const string usage = "Usage: camera_viewer <index> [--pose <model-directory>]\n"
+                         "       camera_viewer <index> <second index> [--pose <model-directory>] [--adaptive]\n"
                          "       camera_viewer --demo\n";
-    const bool pose_mode = argc >= 3 && std::string_view(argv[2]) == "--pose";
-    const bool adaptive = argc == 4 && std::string_view(argv[3]) == "--adaptive";
 
-    if (argc < 2 || argc > 4 || (argc == 4 && !pose_mode && !adaptive)) {
+    if (argc < 2 || argc > 6) {
         cerr << usage;
         return 1;
     }
@@ -412,8 +487,8 @@ int main(int argc, char** argv) {
 
         int index = camera_index(argument);
 
-        if (pose_mode) {
-            if (argc != 4 || adaptive) {
+        if (argc >= 3 && std::string_view(argv[2]) == "--pose") {
+            if (argc != 4 || std::string_view(argv[3]) == "--adaptive") {
                 cerr << usage;
                 return 1;
             }
@@ -432,7 +507,18 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
-            return preview_pair(index, second_index, adaptive);
+            // Adaptive gain is optional with or without pose detection.
+            const bool adaptive = std::string_view(argv[argc - 1]) == "--adaptive";
+            const int end = adaptive ? argc - 1 : argc;
+            optional<string> model_directory;
+            if (end == 5 && std::string_view(argv[3]) == "--pose") {
+                model_directory = argv[4];
+            } else if (end != 3) {
+                cerr << usage;
+                return 1;
+            }
+
+            return preview_pair(index, second_index, adaptive, model_directory);
         }
 
         if (!camera.open(index)) {

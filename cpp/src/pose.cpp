@@ -116,3 +116,12 @@ optional<Pose> estimate_pose(PoseModels& models, const cv::Mat& frame) {
     const auto predictions = run_model(models.pose_landmarker, crop.tensor);
     return decode_pose(crop, predictions);
 }
+
+// Finish decoding one image before reusing the same networks for the other.
+// Each result owns its coordinates, so a miss on one side leaves the other intact.
+PosePair estimate_pose_pair(PoseModels& models, const cv::Mat& left, const cv::Mat& right) {
+    PosePair poses;
+    poses.left = estimate_pose(models, left);
+    poses.right = estimate_pose(models, right);
+    return poses;
+}

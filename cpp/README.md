@@ -43,17 +43,23 @@ Requires OpenCV with HighGUI. Run from `cpp/`.
 ./build/camera_viewer 0 1     # Show two cameras side by side
 ```
 
-After fetching the models, run `./build/camera_viewer 0 --pose build/models` for a
-single-camera skeleton. Teal marks your left side and orange marks your right.
-The viewer hides uncertain joints and reports how many frames it processes per second.
+After fetching the models, use `--pose` to show skeletons. Teal marks your left
+side and orange marks your right. The viewer hides uncertain joints.
 
-Camera indices vary. Check the feed before assuming which camera you opened.
-Dual mode shows each camera's resolution and capture FPS. It pairs frames received
-within 25 ms of each other. The gap measures arrival time, not sensor exposure time.
+```sh
+./build/camera_viewer 0 --pose build/models
+./build/camera_viewer 0 1 --pose build/models
+```
+
+The paired preview shows capture FPS per camera and processed pairs per second
+in pose mode. The terminal counts detections per view and in both views together.
+Frames must arrive within 25 ms of each other. This measures arrival time, not exposure time.
+
+Camera indices vary. Check the feeds before assuming which cameras you opened.
 Press **Q** or **Esc** to exit. No video is saved.
 
 On macOS with two Logitech C270s, run `./build/camera_viewer 0 1 --adaptive`
-to adjust gain independently. The viewer shows measured brightness and gain.
+to adjust gain independently. You can also append `--adaptive` to the paired pose command.
 Use Q, Esc or Ctrl+C to exit and restore the original camera settings.
 
 ## Camera diagnostics
