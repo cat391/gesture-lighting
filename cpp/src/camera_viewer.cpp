@@ -1,6 +1,10 @@
 #include "frame_pair.h"
 #include "gain_session.h"
 
+#ifdef HAVE_POSE
+#include "pose_overlay.h"
+#endif
+
 #ifdef __APPLE__
 #include "mac_camera_gain.h"
 #endif
@@ -113,6 +117,69 @@ int preview(cv::VideoCapture& camera, const string& source, bool demo) {
 
     return 0;
 }
+
+#ifdef HAVE_POSE
+// Inference can take longer than a camera frame. Use the newest frame each time
+// so the skeleton follows the person instead of falling further behind.
+int preview_pose(int index, const string& model_directory) {
+    using namespace std::chrono_literals;
+
+    PoseModels models(model_directory);
+    CameraStream camera(index);
+    const string source = "Camera " + to_string(index);
+    cv::namedWindow(window_name);
+
+    auto last_frame = Clock::now();
+    auto sample_start = last_frame;
+    int frame_count = 0;
+    int pose_count = 0;
+    string fps = "Measuring FPS";
+
+    while (!interrupted) {
+        auto frame = camera.take_latest();
+        if (!frame) {
+            if (Clock::now() - last_frame > 5s) {
+                cerr << "No frames from " << source << " for five seconds.\n";
+                return 1;
+            }
+            if (should_exit(2)) {
+                break;
+            }
+            continue;
+        }
+
+        // Keep predictions tied to this image. A missed detection clears the skeleton.
+        const auto pose = estimate_pose(models, frame->image);
+        string status = "No pose detected";
+        if (pose) {
+            draw_skeleton(frame->image, *pose);
+            status = cv::format("Pose %.0f%%", pose->confidence * 100);
+            ++pose_count;
+        }
+
+        // Count processed frames, including those where no person was found.
+        ++frame_count;
+        last_frame = Clock::now();
+        std::chrono::duration<double> elapsed = last_frame - sample_start;
+        if (elapsed >= 1s) {
+            fps = cv::format("%.1f FPS", frame_count / elapsed.count());
+            cout << source << " | " << fps << " | Pose in " << pose_count
+                 << " of " << frame_count << " frames" << std::endl;
+            sample_start = last_frame;
+            frame_count = 0;
+            pose_count = 0;
+        }
+
+        draw_status(frame->image, source, fps + "   |   " + status);
+        cv::imshow(window_name, frame->image);
+        if (should_exit(1)) {
+            break;
+        }
+    }
+
+    return 0;
+}
+#endif
 
 // Use the original image size in the label, even when we shrink the preview.
 string camera_label(const CameraFrame& frame, int index) {
@@ -320,10 +387,13 @@ int camera_index(std::string_view argument) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const string usage = "Usage: camera_viewer <index> [second index [--adaptive]] or camera_viewer --demo\n";
-    bool adaptive = argc == 4 && std::string_view(argv[3]) == "--adaptive";
+    const string usage = "Usage: camera_viewer <index> [second index [--adaptive]]\n"
+                         "       camera_viewer <index> --pose <model-directory>\n"
+                         "       camera_viewer --demo\n";
+    const bool pose_mode = argc >= 3 && std::string_view(argv[2]) == "--pose";
+    const bool adaptive = argc == 4 && std::string_view(argv[3]) == "--adaptive";
 
-    if (argc != 2 && argc != 3 && !adaptive) {
+    if (argc < 2 || argc > 4 || (argc == 4 && !pose_mode && !adaptive)) {
         cerr << usage;
         return 1;
     }
@@ -341,6 +411,18 @@ int main(int argc, char** argv) {
         }
 
         int index = camera_index(argument);
+
+        if (pose_mode) {
+            if (argc != 4 || adaptive) {
+                cerr << usage;
+                return 1;
+            }
+#ifdef HAVE_POSE
+            return preview_pose(index, argv[3]);
+#else
+            throw std::runtime_error("Pose preview requires OpenCV DNN.");
+#endif
+        }
 
         if (argc >= 3) {
             int second_index = camera_index(argv[2]);

@@ -64,6 +64,13 @@ if(OpenCV_FOUND)
         target_link_libraries(pose_test PRIVATE pose_models)
         add_test(NAME pose COMMAND pose_test)
 
+        add_library(pose_overlay src/pose_overlay.cpp)
+        target_link_libraries(pose_overlay PUBLIC pose_models PRIVATE opencv_imgproc)
+
+        add_executable(pose_overlay_test tests/pose_overlay_test.cpp)
+        target_link_libraries(pose_overlay_test PRIVATE pose_overlay)
+        add_test(NAME pose_overlay COMMAND pose_overlay_test)
+
         # Keep ordinary builds offline. Fetch the models once when needed.
         set(model_dir "${CMAKE_CURRENT_BINARY_DIR}/models")
         add_custom_target(fetch_pose_models
@@ -123,6 +130,11 @@ if(OpenCV_FOUND)
     if(OpenCV_highgui_FOUND)
         add_executable(camera_viewer src/camera_viewer.cpp)
         target_link_libraries(camera_viewer PRIVATE camera_stream gain_session opencv_imgproc opencv_highgui)
+
+        if(TARGET pose_overlay)
+            target_link_libraries(camera_viewer PRIVATE pose_overlay)
+            target_compile_definitions(camera_viewer PRIVATE HAVE_POSE)
+        endif()
 
         if(APPLE)
             enable_language(OBJCXX)
